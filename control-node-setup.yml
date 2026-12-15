@@ -60,16 +60,38 @@
       - community.general
       - containers.podman
 
-    # code_server_extensions:
-    #   - redhat.ansible
-    #   - redhat.vscode-yaml
-    #   - samuelcolvin.jinjahtml
-    #   - wholroyd.jinja
-    #   - asciidoctor.asciidoctor-vscode
-    #   - mhutchie.git-graph
-    #   - streetsidesoftware.code-spell-checker
-    #   - timonwong.shellcheck
-    #   - ms-python.python
+    code_server_extensions:
+      - redhat.ansible
+      - redhat.vscode-yaml
+      - samuelcolvin.jinjahtml
+      - wholroyd.jinja
+      - asciidoctor.asciidoctor-vscode
+      - mhutchie.git-graph
+      - streetsidesoftware.code-spell-checker
+      - timonwong.shellcheck
+      - ms-python.python
+      - alefragnani.project-manager
+      - ms-azuretools.vscode-docker
+      - adamraichu.pdf-viewer
+      - davidanson.vscode-markdownlint
+      - esbenp.prettier-vscode
+      - foxundermoon.shell-format
+      - github.vscode-github-actions 
+      - mads-hartmann.bash-ide-vscode
+      - mgesbert.python-path
+      - ms-azuretools.vscode-containers
+      - ms-dotnettools.vscode-dotnet-runtime
+      - ms-kubernetes-tools.vscode-kubernetes-tools
+      - redhat.java
+      - redhat.vscode-commons
+      - redhat.vscode-redhat-account
+      - redhat.vscode-xml
+      - rogalmic.bash-debug
+      - starkwang.markdown
+      - tamasfe.even-better-toml
+      - xjchen.cursor-viewer
+      - yzane.markdown-pdf
+      - asciidoctor.asciidoctor-vscode
 
   tasks:
 
@@ -123,60 +145,60 @@
             name: "{{ item }}"
           loop: "{{ ansible_collections }}"
 
-    # - name: VS Code Server
-    #   tags: codeserver
-    #   block:
+    - name: Visual Studio Code Server
+      become: true
+      block:
 
-    #     - name: Check if code-server is installed
-    #       ansible.builtin.stat:
-    #         path: /usr/bin/code-server
-    #       register: lab_code_server
+        - name: Check if code-server is installed
+          ansible.builtin.stat:
+            path: /usr/bin/code-server
+          register: lab_code_server
 
-    #     - name: Download code-server installer
-    #       ansible.builtin.get_url:
-    #         url: https://code-server.dev/install.sh
-    #         dest: /tmp/code-server-install.sh
-    #         mode: "0755"
-    #       when: not lab_code_server.stat.exists
+        - name: Download code-server installer
+          ansible.builtin.get_url:
+            url: https://code-server.dev/install.sh
+            dest: /tmp/code-server-install.sh
+            mode: "0755"
+          when: not lab_code_server.stat.exists
 
-    #     - name: Install code-server
-    #       ansible.builtin.command: sh /tmp/code-server-install.sh
-    #       args:
-    #         creates: /usr/bin/code-server
+        - name: Install code-server
+          ansible.builtin.command: sh /tmp/code-server-install.sh
+          args:
+            creates: /usr/bin/code-server
 
-    #     - name: Create code-server config directory
-    #       ansible.builtin.file:
-    #         path: "{{ lab_home }}/.config/code-server"
-    #         state: directory
-    #         owner: "{{ lab_user }}"
-    #         group: "{{ lab_user }}"
-    #         mode: "0700"
+        - name: Create code-server config directory
+          ansible.builtin.file:
+            path: "{{ lab_home }}/.config/code-server"
+            state: directory
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0700"
 
-    #     - name: Configure code-server
-    #       ansible.builtin.copy:
-    #         dest: "{{ lab_home }}/.config/code-server/config.yaml"
-    #         owner: "{{ lab_user }}"
-    #         group: "{{ lab_user }}"
-    #         mode: "0600"
-    #         content: |
-    #           bind-addr: 0.0.0.0:8080
-    #           auth: none
-    #           cert: false
+        - name: Configure code-server
+          ansible.builtin.copy:
+            dest: "{{ lab_home }}/.config/code-server/config.yaml"
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0600"
+            content: |
+              bind-addr: 0.0.0.0:8080
+              auth: none
+              cert: false
 
-    #     - name: Install code-server extensions
-    #       become: true
-    #       become_user: "{{ lab_user }}"
-    #       ansible.builtin.command: code-server --install-extension {{ item }}
-    #       loop: "{{ code_server_extensions }}"
-    #       register: lab_ext
-    #       changed_when: "'was successfully installed' in lab_ext.stdout"
-    #       failed_when: false
+        - name: Install code-server extensions
+          become: true
+          become_user: "{{ lab_user }}"
+          ansible.builtin.command: code-server --install-extension {{ item }}
+          loop: "{{ code_server_extensions }}"
+          register: lab_ext
+          changed_when: "'was successfully installed' in lab_ext.stdout"
+          failed_when: false
 
-    #     - name: Enable code-server for the student
-    #       ansible.builtin.systemd_service:
-    #         name: "code-server@{{ lab_user }}"
-    #         enabled: true
-    #         state: started
+        - name: Enable code-server for the student
+          ansible.builtin.systemd_service:
+            name: "code-server@{{ lab_user }}"
+            enabled: true
+            state: started
 
     # - name: Cockpit
     #   tags: cockpit
