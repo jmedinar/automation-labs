@@ -8,36 +8,49 @@
     lab_user: "{{ lookup('env', 'SUDO_USER') }}"
     lab_home: "/home/{{ lab_user }}"
     lab_hostname: control
-    # lab_ip: 192.168.100.10
-    # lab_prefix: 24
-    # lab_gateway: 192.168.100.1
-    # lab_dns: [192.168.100.1, 1.1.1.1]
-    # skip_network: false
-    # lab_hosts:
-    #   - { ip: 192.168.100.10, name: control }
-    #   - { ip: 192.168.100.11, name: node1 }
-    #   - { ip: 192.168.100.12, name: node2 }
-    # control_packages:
-    #   - ansible
-    #   - ansible-core
-    #   - ansible-lint
-    #   - python3-pip
-    #   - pipx
-    #   - git
-    #   - vim-enhanced
-    #   - tree
-    #   - jq
-    #   - yq
-    #   - tmux
-    #   - bash-completion
-    #   - sshpass
-    #   - podman
-    #   - skopeo
-    #   - buildah
-    #   - cockpit
-    #   - cockpit-podman
-    #   - openssh-server
-    #   - firewalld
+    control_packages:
+      - gcc
+      - make
+      - perl
+      - kernel-devel
+      - kernel-headers
+      - elfutils-libelf-devel
+      - podman
+      - podman-docker
+      - podman-compose
+      - git
+      - curl
+      - tar
+      - gzip
+      - which
+      - findutils
+      - vim
+      - yq
+      - jq
+      - policycoreutils-python-utils
+      - slirp4netns
+      - fuse-overlayfs
+      - tree
+      - tmux
+      - pipx
+      - vim-enhanced
+      - bash-completion
+      - openssh-server
+      - cockpit
+      - cockpit-podman
+      - crun
+      - conmon
+      - containers-common
+      - kubernetes-client
+      - firewalld
+      - sshpass
+      - skopeo
+      - buildah
+      - ansible
+      - ansible-core
+      - ansible-lint
+      - python3-pip
+
     # pipx_tools:
     #   - ansible-navigator
     #   - ansible-builder
@@ -61,67 +74,24 @@
       failed_when: false
       become: true
 
-    # - name: Network identity
-    #   tags: network
-    #   block:
+    - name: Setting the hostname
+      ansible.builtin.hostname:
+        name: "{{ lab_hostname }}"
+      become: true
 
-    #     - name: Set hostname
-    #       ansible.builtin.hostname:
-    #         name: "{{ lab_hostname }}"
+    - name: Software Installation and Upgrade
+      block:
 
-    #     - name: Add lab hosts to /etc/hosts
-    #       ansible.builtin.blockinfile:
-    #         path: /etc/hosts
-    #         marker: "# {mark} automation-lab"
-    #         block: |
-    #           {% for h in lab_hosts %}
-    #           {{ h.ip }} {{ h.name }}
-    #           {% endfor %}
+        - name: Upgrade all packages
+          ansible.builtin.dnf:
+            name: "*"
+            state: latest  # noqa package-latest
+            update_cache: true
 
-    #     - name: Find the active ethernet connection
-    #       ansible.builtin.shell: |
-    #         set -o pipefail
-    #         nmcli -g NAME,TYPE connection show --active | awk -F: '$2 ~ /ethernet/ {print $1; exit}'
-    #       register: lab_connection
-    #       changed_when: false
-    #       when: not skip_network | bool
-
-    #     - name: Configure static IP address
-    #       community.general.nmcli:
-    #         conn_name: "{{ lab_connection.stdout }}"
-    #         type: ethernet
-    #         method4: manual
-    #         ip4: "{{ lab_ip }}/{{ lab_prefix }}"
-    #         gw4: "{{ lab_gateway }}"
-    #         dns4: "{{ lab_dns }}"
-    #         method6: disabled
-    #         state: present
-    #       when:
-    #         - not skip_network | bool
-    #         - lab_connection.stdout | length > 0
-    #       # The new address is applied on the reboot at the end of control-node-init.sh
-
-    # - name: Grow the root filesystem to use the full disk
-    #   tags: storage
-    #   ansible.builtin.command: lvextend -r -l +100%FREE /dev/mapper/fedora-root
-    #   register: lab_lvextend
-    #   changed_when: "'successfully resized' in lab_lvextend.stdout"
-    #   failed_when: false
-
-    # - name: Software
-    #   tags: packages
-    #   block:
-
-    #     - name: Upgrade all packages
-    #       ansible.builtin.dnf:
-    #         name: "*"
-    #         state: latest  # noqa package-latest
-    #         update_cache: true
-
-    #     - name: Install control node packages
-    #       ansible.builtin.dnf:
-    #         name: "{{ control_packages }}"
-    #         state: present
+        - name: Install control node packages
+          ansible.builtin.dnf:
+            name: "{{ control_packages }}"
+            state: present
 
     # - name: Ansible development tools for the student (Book 2)
     #   tags: devtools
