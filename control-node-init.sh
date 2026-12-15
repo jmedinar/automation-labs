@@ -5,7 +5,6 @@ set -o pipefail
 
 # --- Configuration ---
 PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/control-node-setup.yml}"
-PLAYBOOK_TAGS="${PLAYBOOK_TAGS:-network,storage,packages,devtools,codeserver,cockpit,security,final}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # --- End Configuration ---
 
@@ -40,7 +39,7 @@ if ! curl -fL --connect-timeout 15 --max-time 60 -o "${PLAYBOOK}" "${PLAYBOOK_UR
 fi
 
 ansible-galaxy collection install -U ansible.posix community.general >/dev/null
-ansible-playbook "${PLAYBOOK}" --tags "${PLAYBOOK_TAGS}"
+ansible-playbook "${PLAYBOOK}"
 
 echo "Setup completed! The system will reboot in 20 seconds (Ctrl+C to cancel)."
 sleep 20
