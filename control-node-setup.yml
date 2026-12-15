@@ -3,7 +3,6 @@
   hosts: localhost
   connection: local
   gather_facts: true
-  become: true
 
   vars:
     lab_user: "{{ lookup('env', 'SUDO_USER') }}"
@@ -53,20 +52,14 @@
     #   - timonwong.shellcheck
     #   - ms-python.python
 
-  # pre_tasks:
-
-  #   - name: Fail when lab_user is missing or root
-  #     ansible.builtin.assert:
-  #       that:
-  #         - lab_user | length > 0
-  #         - lab_user != 'root'
-  #       fail_msg: Run with sudo from your regular account or pass -e lab_user=<name>.
-
   tasks:
 
-    - name: Debug
-      ansible.builtin.debug:
-        msg: "lab_user: {{ lab_user }}"
+    - name: Extend the root filesystem to use the full disk
+      ansible.builtin.command: lvextend -r -l +100%FREE /dev/mapper/fedora-root
+      register: lab_lvextend
+      changed_when: "'successfully resized' in lab_lvextend.stdout"
+      failed_when: false
+      become: true
 
     # - name: Network identity
     #   tags: network
