@@ -51,9 +51,15 @@
       - ansible-lint
       - python3-pip
 
-    # pipx_tools:
-    #   - ansible-navigator
-    #   - ansible-builder
+    pipx_modules:
+      - ansible-navigator
+      - ansible-builder
+
+    ansible_collections:
+      - ansible.posix
+      - community.general
+      - containers.podman
+
     # code_server_extensions:
     #   - redhat.ansible
     #   - redhat.vscode-yaml
@@ -86,8 +92,9 @@
         - name: Upgrade all packages
           ansible.builtin.dnf:
             name: "*"
-            state: latest  # noqa package-latest
+            state: latest
             update_cache: true
+            update_only: true
 
         - name: Install control node packages
           ansible.builtin.dnf:
@@ -99,31 +106,22 @@
             name: "@virtualization"
             state: present
 
-    # - name: Ansible development tools for the student (Book 2)
-    #   tags: devtools
-    #   become: true
-    #   become_user: "{{ lab_user }}"
-    #   block:
+        - name: Install pipx modules
+          community.general.pipx:
+            name: "{{ item }}"
+            state: present
+          loop: "{{ pipx_modules }}"
 
-    #     - name: Install pipx tools
-    #       community.general.pipx:
-    #         name: "{{ item }}"
-    #         state: present
-    #       loop: "{{ pipx_tools }}"
+        - name: Ensure ~/.local/bin is on PATH
+          ansible.builtin.command: pipx ensurepath
+          register: lab_ensurepath
+          changed_when: "'added' in lab_ensurepath.stdout | lower"
 
-    #     - name: Ensure ~/.local/bin is on PATH
-    #       ansible.builtin.command: pipx ensurepath
-    #       register: lab_ensurepath
-    #       changed_when: "'added' in lab_ensurepath.stdout | lower"
-
-    #     - name: Install commonly used collections for the student
-    #       community.general.ansible_galaxy_install:
-    #         type: collection
-    #         name: "{{ item }}"
-    #       loop:
-    #         - ansible.posix
-    #         - community.general
-    #         - containers.podman
+        - name: Install commonly used collections
+          community.general.ansible_galaxy_install:
+            type: collection
+            name: "{{ item }}"
+          loop: "{{ ansible_collections }}"
 
     # - name: VS Code Server
     #   tags: codeserver
