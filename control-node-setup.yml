@@ -51,17 +51,14 @@
       - ansible-core
       - ansible-lint
       - python3-pip
-
     pipx_modules:
       - ansible-navigator
       - ansible-builder
-
     ansible_collections:
       - ansible.posix
       - community.general
       - community.crypto
       - containers.podman
-
     code_server_extensions:
       - redhat.ansible
       - redhat.vscode-yaml
@@ -294,6 +291,8 @@
 
         - name: Enable and start podman socket
           ansible.builtin.command: systemctl --user enable --now podman.socket
+          register: lab_podman_socket
+          changed_when: "'enabled' in lab_podman_socket.stdout"
 
         - name: Create lab workspace directory
           ansible.builtin.file:
