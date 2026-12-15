@@ -1,0 +1,281 @@
+---
+# Prepares the Fedora Server control node for the Automation with Ansible course.
+# Normally started by control-node-init.sh, which passes lab_user and network vars.
+# Manual run (on the control VM):
+#   sudo ansible-playbook control-node-setup.yml -e lab_user=$USER
+- name: Prepare the Automation with Ansible control node
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: true
+
+  vars:
+    lab_user: "{{ lookup('env', 'SUDO_USER') }}"
+    lab_home: "/home/{{ lab_user }}"
+    lab_hostname: control
+    lab_ip: 192.168.100.10
+    lab_prefix: 24
+    lab_gateway: 192.168.100.1
+    lab_dns: [192.168.100.1, 1.1.1.1]
+    skip_network: false
+    lab_hosts:
+      - { ip: 192.168.100.10, name: control }
+      - { ip: 192.168.100.11, name: node1 }
+      - { ip: 192.168.100.12, name: node2 }
+    control_packages:
+      - ansible
+      - ansible-core
+      - ansible-lint
+      - python3-pip
+      - pipx
+      - git
+      - vim-enhanced
+      - tree
+      - jq
+      - yq
+      - tmux
+      - bash-completion
+      - sshpass
+      - podman
+      - skopeo
+      - buildah
+      - cockpit
+      - cockpit-podman
+      - openssh-server
+      - firewalld
+    pipx_tools:
+      - ansible-navigator
+      - ansible-builder
+    code_server_extensions:
+      - redhat.ansible
+      - redhat.vscode-yaml
+      - samuelcolvin.jinjahtml
+      - wholroyd.jinja
+      - asciidoctor.asciidoctor-vscode
+      - mhutchie.git-graph
+      - streetsidesoftware.code-spell-checker
+      - timonwong.shellcheck
+      - ms-python.python
+
+  pre_tasks:
+
+    - name: Fail when lab_user is missing or root
+      ansible.builtin.assert:
+        that:
+          - lab_user | length > 0
+          - lab_user != 'root'
+        fail_msg: Run with sudo from your regular account or pass -e lab_user=<name>.
+
+  tasks:
+
+    - name: Network identity
+      tags: network
+      block:
+
+        - name: Set hostname
+          ansible.builtin.hostname:
+            name: "{{ lab_hostname }}"
+
+        - name: Add lab hosts to /etc/hosts
+          ansible.builtin.blockinfile:
+            path: /etc/hosts
+            marker: "# {mark} automation-lab"
+            block: |
+              {% for h in lab_hosts %}
+              {{ h.ip }} {{ h.name }}
+              {% endfor %}
+
+        - name: Find the active ethernet connection
+          ansible.builtin.shell: |
+            set -o pipefail
+            nmcli -g NAME,TYPE connection show --active | awk -F: '$2 ~ /ethernet/ {print $1; exit}'
+          register: lab_connection
+          changed_when: false
+          when: not skip_network | bool
+
+        - name: Configure static IP address
+          community.general.nmcli:
+            conn_name: "{{ lab_connection.stdout }}"
+            type: ethernet
+            method4: manual
+            ip4: "{{ lab_ip }}/{{ lab_prefix }}"
+            gw4: "{{ lab_gateway }}"
+            dns4: "{{ lab_dns }}"
+            method6: disabled
+            state: present
+          when:
+            - not skip_network | bool
+            - lab_connection.stdout | length > 0
+          # The new address is applied on the reboot at the end of control-node-init.sh
+
+    - name: Grow the root filesystem to use the full disk
+      tags: storage
+      ansible.builtin.command: lvextend -r -l +100%FREE /dev/mapper/fedora-root
+      register: lab_lvextend
+      changed_when: "'successfully resized' in lab_lvextend.stdout"
+      failed_when: false
+
+    - name: Software
+      tags: packages
+      block:
+
+        - name: Upgrade all packages
+          ansible.builtin.dnf:
+            name: "*"
+            state: latest  # noqa package-latest
+            update_cache: true
+
+        - name: Install control node packages
+          ansible.builtin.dnf:
+            name: "{{ control_packages }}"
+            state: present
+
+    - name: Ansible development tools for the student (Book 2)
+      tags: devtools
+      become: true
+      become_user: "{{ lab_user }}"
+      block:
+
+        - name: Install pipx tools
+          community.general.pipx:
+            name: "{{ item }}"
+            state: present
+          loop: "{{ pipx_tools }}"
+
+        - name: Ensure ~/.local/bin is on PATH
+          ansible.builtin.command: pipx ensurepath
+          register: lab_ensurepath
+          changed_when: "'added' in lab_ensurepath.stdout | lower"
+
+        - name: Install commonly used collections for the student
+          community.general.ansible_galaxy_install:
+            type: collection
+            name: "{{ item }}"
+          loop:
+            - ansible.posix
+            - community.general
+            - containers.podman
+
+    - name: VS Code Server
+      tags: codeserver
+      block:
+
+        - name: Check if code-server is installed
+          ansible.builtin.stat:
+            path: /usr/bin/code-server
+          register: lab_code_server
+
+        - name: Download code-server installer
+          ansible.builtin.get_url:
+            url: https://code-server.dev/install.sh
+            dest: /tmp/code-server-install.sh
+            mode: "0755"
+          when: not lab_code_server.stat.exists
+
+        - name: Install code-server
+          ansible.builtin.command: sh /tmp/code-server-install.sh
+          args:
+            creates: /usr/bin/code-server
+
+        - name: Create code-server config directory
+          ansible.builtin.file:
+            path: "{{ lab_home }}/.config/code-server"
+            state: directory
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0700"
+
+        - name: Configure code-server
+          ansible.builtin.copy:
+            dest: "{{ lab_home }}/.config/code-server/config.yaml"
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0600"
+            content: |
+              bind-addr: 0.0.0.0:8080
+              auth: none
+              cert: false
+
+        - name: Install code-server extensions
+          become: true
+          become_user: "{{ lab_user }}"
+          ansible.builtin.command: code-server --install-extension {{ item }}
+          loop: "{{ code_server_extensions }}"
+          register: lab_ext
+          changed_when: "'was successfully installed' in lab_ext.stdout"
+          failed_when: false
+
+        - name: Enable code-server for the student
+          ansible.builtin.systemd_service:
+            name: "code-server@{{ lab_user }}"
+            enabled: true
+            state: started
+
+    - name: Cockpit
+      tags: cockpit
+      block:
+
+        - name: Allow unencrypted Cockpit through the lab port forward
+          community.general.ini_file:
+            path: /etc/cockpit/cockpit.conf
+            section: WebService
+            option: AllowUnencrypted
+            value: "true"
+            mode: "0644"
+
+        - name: Enable Cockpit socket
+          ansible.builtin.systemd_service:
+            name: cockpit.socket
+            enabled: true
+            state: started
+
+    - name: Access and security
+      tags: security
+      block:
+
+        - name: Password-less sudo for the student
+          ansible.builtin.copy:
+            dest: "/etc/sudoers.d/{{ lab_user }}"
+            content: "{{ lab_user }} ALL=(ALL) NOPASSWD: ALL\n"
+            mode: "0440"
+            validate: /usr/sbin/visudo -cf %s
+
+        - name: Enable systemd lingering (rootless podman, user services)
+          ansible.builtin.command: loginctl enable-linger {{ lab_user }}
+          args:
+            creates: "/var/lib/systemd/linger/{{ lab_user }}"
+
+        - name: Enable sshd and firewalld
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            enabled: true
+            state: started
+          loop:
+            - sshd
+            - firewalld
+
+        - name: Open firewall services
+          ansible.posix.firewalld:
+            service: "{{ item }}"
+            permanent: true
+            immediate: true
+            state: enabled
+          loop:
+            - ssh
+            - cockpit
+
+        - name: Open code-server port
+          ansible.posix.firewalld:
+            port: 8080/tcp
+            permanent: true
+            immediate: true
+            state: enabled
+
+    - name: Final message
+      tags: final
+      ansible.builtin.debug:
+        msg:
+          - "Control node ready for {{ lab_user }}."
+          - "After the reboot open http://localhost:8080 (code-server) and http://localhost:9090 (Cockpit)."
+          - "Next: Chapter 3 explains how the control node reaches the managed nodes."
+...

@@ -1,0 +1,94 @@
+---
+# Lab readiness check (Appendix A / Chapter 3). Run on the control node:
+#   ansible-playbook verify-lab.yml
+#   ansible-playbook verify-lab.yml -e lab_nodes=node1,node2
+# Copy the final summary into your Assignment 1 submission.
+- name: Verify the control node
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    lab_nodes: node1
+    lab_user_remote: student
+    lab_key: ~/.ssh/id_ansible_ed25519
+    lab_node_ports:
+      node1: 2221
+      node2: 2222
+      node3: 2223
+      node4: 2224
+    lab_results: []
+
+  tasks:
+
+    - name: Check required commands
+      ansible.builtin.command: "{{ item }} --version"
+      loop:
+        - ansible
+        - ansible-playbook
+        - ansible-lint
+        - ansible-navigator
+        - git
+        - podman
+      register: lab_cmds
+      changed_when: false
+      failed_when: false
+
+    - name: Record command results
+      ansible.builtin.set_fact:
+        lab_results: "{{ lab_results + [{'check': 'command ' ~ item.item, 'ok': item.rc == 0}] }}"
+      loop: "{{ lab_cmds.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Gather service states
+      ansible.builtin.service_facts:
+
+    - name: Check code-server service
+      ansible.builtin.set_fact:
+        lab_codeserver:
+          rc: "{{ 0 if (ansible_facts.services['code-server@' ~ ansible_facts.user_id ~ '.service'].state | default('')) == 'running' else 1 }}"
+
+    - name: Check SSH key exists
+      ansible.builtin.stat:
+        path: "{{ lab_key }}"
+      register: lab_keystat
+
+    - name: Test key-based SSH and sudo on each managed node
+      ansible.builtin.command: >-
+        ssh -i {{ lab_key }} -o BatchMode=yes -o ConnectTimeout=5
+        -o StrictHostKeyChecking=accept-new -p {{ lab_node_ports[item] }}
+        {{ lab_user_remote }}@127.0.0.1 sudo -n true
+      loop: "{{ lab_nodes.split(',') | map('trim') | list }}"
+      register: lab_ssh
+      changed_when: false
+      failed_when: false
+
+    - name: Record control node results
+      ansible.builtin.set_fact:
+        lab_results: >-
+          {{ lab_results + [
+               {'check': 'hostname is control', 'ok': ansible_facts.hostname == 'control'},
+               {'check': 'code-server active', 'ok': lab_codeserver.rc | int == 0},
+               {'check': 'ssh key ' ~ lab_key, 'ok': lab_keystat.stat.exists}] }}
+
+    - name: Record managed node results
+      ansible.builtin.set_fact:
+        lab_results: "{{ lab_results + [{'check': 'ssh + sudo to ' ~ item.item, 'ok': item.rc == 0}] }}"
+      loop: "{{ lab_ssh.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Lab verification summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ lab_results | map(attribute='check') | zip(lab_results | map(attribute='ok')
+             | map('ternary', 'PASS', 'FAIL')) | map('join', ' : ') | list }}
+
+    - name: Overall result
+      ansible.builtin.assert:
+        that: lab_results | rejectattr('ok') | list | length == 0
+        success_msg: "LAB READY - {{ lab_results | length }}/{{ lab_results | length }} checks passed"
+        fail_msg: >-
+          LAB NOT READY - fix: {{ lab_results | rejectattr('ok') | map(attribute='check') | join(', ') }}
+...

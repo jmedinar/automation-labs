@@ -1,0 +1,14 @@
+<network>
+  <name>{{ lab_network }}</name>
+  <forward mode='nat'/>
+  <bridge name='virbr-auto' stp='on' delay='0'/>
+  <domain name='lab'/>
+  <ip address='{{ lab_network_cidr }}.1' netmask='255.255.255.0'>
+    <dhcp>
+      <range start='{{ lab_network_cidr }}.100' end='{{ lab_network_cidr }}.200'/>
+{% for vm in lab_vms %}
+      <host mac='{{ vm.mac }}' name='{{ vm.name }}' ip='{{ lab_network_cidr }}.{{ vm.ip }}'/>
+{% endfor %}
+    </dhcp>
+  </ip>
+</network>

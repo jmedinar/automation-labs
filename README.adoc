@@ -1,0 +1,75 @@
+= Student Lab Environment
+:toc:
+:icons: font
+
+This directory supports the lab every student uses in *Book 1 - Ansible Core* (and the first chapters of *Book 2*): one Fedora Server *control* VM and Fedora *managed nodes* that run as Podman containers on that VM.
+
+The student-facing walkthrough is *Appendix A* (`documentation/core/AppendixA.adoc`). Chapter 3 explains SSH keys, the automation account, and the inventory.
+
+== Topology (Appendix A)
+
+[options="header",cols="1,2,1,1,1"]
+|===
+| Hostname | Reachable at | vCPU | RAM | Disk
+| `control` (VM name `AutomationLab`) | Host port forwards `8080`, `9090`, `2222→22` | 4 (6) | 6 GB (8) | 60 GB
+| `node1` | `127.0.0.1:2221` on the control VM | _(container)_ | _(container)_ | _(image)_
+| `node2`–`node4` _(optional)_ | `127.0.0.1:2222`–`2224` | | |
+|===
+
+* Network: VirtualBox NAT on the control VM with host port forwards for code-server (`8080`), Cockpit (`9090`), and SSH to `control` (`2222` → guest `22`).
+* Automation account on managed nodes: `student` with password-less sudo.
+* Assignments always target the inventory group `managed`.
+
+== Files
+
+`control-node-init.sh` / `control-node-setup.yml`:: Optional Ansible bootstrap for the control VM (static IP on `192.168.100.0/24`, code-server, Cockpit). Appendix A uses manual steps; these remain for KVM installs and instructor rebuilds.
+`managed-node-init.sh`:: Optional bash script for a *separate* managed-node VM (legacy multi-VM lab): hostname, static IP, `python3`/`sshd`, the `student` account, sudo, firewall, `/etc/hosts`.
+`container-node/Containerfile`:: Authoritative managed-node image for Appendix A (`localhost/ansible-node-img:latest`). Fedora, `sshd`, Python, sudo, and the `student` account. Students normally embed the same content in `~/ansible-lab/Containerfile` per Appendix A.
+`verify-lab.yml`:: Lab readiness check run from the control node. Used as the self-check for Assignment 1.
+`kvm/`:: Automated alternative for Linux/KVM hosts (instructor demo machine or students on Fedora). See below.
+
+== Manual build (VirtualBox, most students)
+
+Follow Appendix A of Book 1. Summary:
+
+. Create the `AutomationLab` VM, NAT port forwards (`8080`, `9090`, `2222→22`), and install Fedora Server.
+. Configure packages and Cockpit as root; reboot.
+. As `student`, install code-server, build the managed-node image, create Quadlets, and `~/ansible-lab/inventory.ini`.
+. Run `ansible managed -m ping` and `ansible-playbook lab/verify-lab.yml` on `control`.
+
+== Automated build (KVM / libvirt)
+
+`kvm/create-lab.yml` is the student-sized version of the instructor AAP lab in `clusterSetup/` (see `clusterSetup/README.adoc`). Both create VMs with `virt-install` from an Ansible playbook; the differences are:
+
+[options="header",cols="1,2,2"]
+|===
+| | `clusterSetup/` (instructor AAP lab) | `lab/kvm/` (student lab)
+| OS | RHEL 9 DVD ISO + subscription | Fedora Cloud qcow2 (no subscription)
+| Provisioning | Kickstart (`ks.cfg.j2`) via `--initrd-inject` | cloud-init seed ISO via `--import`
+| VMs | 5 x 6 vCPU / 18 GB / 150 GB | 1 x 4 vCPU / 8 GB / 40 GB + 1-2 x 1 vCPU / 2 GB / 15 GB
+| Network | libvirt `default` + `/etc/hosts` from DHCP leases | dedicated `automation` network with fixed DHCP leases (192.168.100.0/24)
+| Time to ready | ~30-45 min | ~2-5 min
+|===
+
+[source,shell]
+----
+cd lab/kvm
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook create-lab.yml -K
+# wait ~2 minutes, then
+ssh control
+git clone https://github.com/<COURSE_ORG>/ansible-labs.git      # TODO: student-facing repo
+sudo SKIP_NETWORK=true bash ansible-labs/lab/control-node-init.sh  # IPs already fixed by libvirt DHCP
+----
+
+Destroy everything: `ansible-playbook create-lab.yml -K -e lab_state=absent`
+
+NOTE: In the KVM build, managed nodes already have the `student` account with the password `student` (override with `-e lab_node_password=...`), so you do not run `managed-node-init.sh` there.
+
+== TODO
+
+* TODO: Create the student-facing `ansible-labs` repository (like `containers-labs`) and publish `lab/` there; replace every `<COURSE_ORG>` placeholder.
+* TODO: Test `control-node-init.sh` end-to-end on a fresh Fedora Server VM in VirtualBox (static IP on NAT Network, code-server service, pipx tools).
+* TODO: Test `kvm/create-lab.yml` on a clean host; confirm the Fedora Cloud image file name for the chosen release.
+* TODO: Document Appendix B alternatives (full multi-VM `192.168.100.0/24` lab using `managed-node-init.sh`).
+* TODO: Optional `node2` with Debian/Ubuntu (add an apt branch to `managed-node-init.sh`).

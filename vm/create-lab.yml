@@ -1,0 +1,179 @@
+---
+# Automated student lab on a Linux/KVM host (instructor demo machine, or students
+# whose computer runs Fedora/RHEL). Modeled on ../../clusterSetup/main.yaml, but uses
+# Fedora Cloud images + cloud-init instead of RHEL ISOs + kickstart, so no
+# subscription is needed and the VMs are ready in ~2 minutes.
+#
+#   ansible-galaxy collection install -r requirements.yml
+#   ansible-playbook create-lab.yml -K
+#   ansible-playbook create-lab.yml -K -e lab_state=absent   # destroy the lab
+#
+# Then: ssh control   (as lab_user) and run ~/ansible-labs/lab/control-node-init.sh
+- name: Create the Automation with Ansible lab VMs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    lab_state: present
+    lab_user: "{{ lookup('env', 'USER') }}"
+    lab_pubkey_file: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+    lab_dir: "{{ lookup('env', 'HOME') }}/vms/automation-lab"
+    fedora_release: 43
+    # TODO: Confirm the exact cloud image file name for the release you use
+    #       (browse the URL below); the compose suffix changes per release.
+    fedora_image: Fedora-Cloud-Base-Generic-{{ fedora_release }}-1.6.x86_64.qcow2
+    fedora_url: "https://download.fedoraproject.org/pub/fedora/linux/releases/{{ fedora_release }}/Cloud/x86_64/images/{{ fedora_image }}"
+    lab_network: automation
+    lab_network_cidr: 192.168.100
+    lab_vms:
+      - { name: control, vcpus: 4, memory_mb: 8192, disk_gb: 40, ip: 10, mac: "52:54:00:a1:00:10" }
+      - { name: node1, vcpus: 1, memory_mb: 2048, disk_gb: 15, ip: 11, mac: "52:54:00:a1:00:11" }
+      # - { name: node2, vcpus: 1, memory_mb: 2048, disk_gb: 15, ip: 12, mac: "52:54:00:a1:00:12" }
+
+  tasks:
+
+    - name: Ensure virtualization packages are installed
+      become: true
+      ansible.builtin.dnf:
+        name:
+          - libvirt-daemon-kvm
+          - virt-install
+          - qemu-img
+          - cloud-utils
+          - python3-libvirt
+          - python3-lxml
+        state: present
+      when: lab_state == 'present'
+
+    - name: Ensure libvirtd is running
+      become: true
+      ansible.builtin.systemd_service:
+        name: libvirtd
+        state: started
+        enabled: true
+
+    - name: Get existing VMs
+      become: true
+      community.libvirt.virt:
+        command: list_vms
+      register: lab_existing
+      changed_when: false
+
+    - name: Destroy the lab
+      when: lab_state == 'absent'
+      become: true
+      block:
+
+        - name: Stop and undefine VMs
+          ansible.builtin.command: >-
+            bash -c "virsh destroy {{ item.name }} || true;
+            virsh undefine {{ item.name }} --remove-all-storage"
+          loop: "{{ lab_vms }}"
+          when: item.name in lab_existing.list_vms
+          changed_when: true
+
+        - name: Remove lab network
+          community.libvirt.virt_net:
+            name: "{{ lab_network }}"
+            state: absent
+
+        - name: End play after destroying
+          ansible.builtin.meta: end_play
+
+    - name: Define the lab network with fixed DHCP leases
+      become: true
+      community.libvirt.virt_net:
+        name: "{{ lab_network }}"
+        command: define
+        xml: "{{ lookup('ansible.builtin.template', 'templates/network.xml.j2') }}"
+
+    - name: Start the lab network
+      become: true
+      community.libvirt.virt_net:
+        name: "{{ lab_network }}"
+        state: active
+        autostart: true
+
+    - name: Create the lab directory
+      ansible.builtin.file:
+        path: "{{ lab_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the Fedora Cloud base image
+      ansible.builtin.get_url:
+        url: "{{ fedora_url }}"
+        dest: "{{ lab_dir }}/{{ fedora_image }}"
+        mode: "0644"
+
+    - name: Render cloud-init user-data per VM
+      ansible.builtin.template:
+        src: templates/user-data.j2
+        dest: "{{ lab_dir }}/{{ item.name }}-user-data"
+        mode: "0600"
+      loop: "{{ lab_vms }}"
+      when: item.name not in lab_existing.list_vms
+
+    - name: Render cloud-init meta-data per VM
+      ansible.builtin.copy:
+        dest: "{{ lab_dir }}/{{ item.name }}-meta-data"
+        content: |
+          instance-id: automation-lab-{{ item.name }}
+          local-hostname: {{ item.name }}
+        mode: "0644"
+      loop: "{{ lab_vms }}"
+      when: item.name not in lab_existing.list_vms
+
+    - name: Build cloud-init seed ISOs
+      ansible.builtin.command: >-
+        cloud-localds {{ lab_dir }}/{{ item.name }}-seed.iso
+        {{ lab_dir }}/{{ item.name }}-user-data {{ lab_dir }}/{{ item.name }}-meta-data
+      loop: "{{ lab_vms }}"
+      when: item.name not in lab_existing.list_vms
+      changed_when: true
+
+    - name: Create VM disks backed by the cloud image
+      ansible.builtin.command: >-
+        qemu-img create -f qcow2 -F qcow2 -b {{ lab_dir }}/{{ fedora_image }}
+        {{ lab_dir }}/{{ item.name }}.qcow2 {{ item.disk_gb }}G
+      args:
+        creates: "{{ lab_dir }}/{{ item.name }}.qcow2"
+      loop: "{{ lab_vms }}"
+
+    - name: Create the VMs
+      become: true
+      ansible.builtin.command: >-
+        virt-install --name {{ item.name }}
+        --memory {{ item.memory_mb }} --vcpus {{ item.vcpus }} --cpu host-passthrough
+        --disk path={{ lab_dir }}/{{ item.name }}.qcow2,format=qcow2,bus=virtio
+        --disk path={{ lab_dir }}/{{ item.name }}-seed.iso,device=cdrom
+        --network network={{ lab_network }},model=virtio,mac={{ item.mac }}
+        --os-variant fedora-unknown --import --graphics none
+        --noautoconsole --autostart
+      loop: "{{ lab_vms }}"
+      when: item.name not in lab_existing.list_vms
+      changed_when: true
+
+    - name: Add the lab hosts to ~/.ssh/config
+      ansible.builtin.blockinfile:
+        path: "{{ lookup('env', 'HOME') }}/.ssh/config"
+        create: true
+        mode: "0600"
+        marker: "# {mark} automation-lab"
+        block: |
+          {% for vm in lab_vms %}
+          Host {{ vm.name }}
+            HostName {{ lab_network_cidr }}.{{ vm.ip }}
+            User {{ lab_user if vm.name == 'control' else 'student' }}
+            StrictHostKeyChecking accept-new
+          {% endfor %}
+
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - "VMs: {{ lab_vms | map(attribute='name') | join(', ') }} on network {{ lab_network }} ({{ lab_network_cidr }}.0/24)"
+          - "Wait ~2 minutes for cloud-init, then: ssh control"
+          - "On control: sudo SKIP_NETWORK=true bash ~/ansible-labs/lab/control-node-init.sh"
+          - "code-server: http://{{ lab_network_cidr }}.10:8080"
+...

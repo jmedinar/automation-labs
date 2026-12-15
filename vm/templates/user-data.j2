@@ -1,0 +1,47 @@
+#cloud-config
+hostname: {{ item.name }}
+fqdn: {{ item.name }}.lab
+
+users:
+  - name: {{ lab_user if item.name == 'control' else 'student' }}
+    gecos: {{ 'Lab student' if item.name == 'control' else 'Ansible automation account' }}
+    groups: wheel
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+{% if item.name == 'control' %}
+    ssh_authorized_keys:
+      - {{ lookup('ansible.builtin.file', lab_pubkey_file) }}
+{% else %}
+    # Managed nodes get a password so students practice ssh-copy-id in Chapter 3.
+    # TODO: change this default password or pass it in with -e lab_node_password=...
+    plain_text_passwd: {{ lab_node_password | default('student') }}
+    lock_passwd: false
+{% endif %}
+  - name: fedora
+    state: absent
+
+ssh_pwauth: {{ 'false' if item.name == 'control' else 'true' }}
+disable_root: true
+package_update: true
+packages:
+  - python3
+  - openssh-server
+  - git
+{% if item.name == 'control' %}
+  - ansible-core
+{% endif %}
+
+write_files:
+  - path: /etc/hosts
+    append: true
+    content: |
+{% for vm in lab_vms %}
+      {{ lab_network_cidr }}.{{ vm.ip }} {{ vm.name }}
+{% endfor %}
+
+growpart:
+  mode: auto
+resize_rootfs: true
+
+runcmd:
+  - systemctl enable --now sshd
