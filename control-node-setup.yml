@@ -96,19 +96,16 @@
   tasks:
 
     - name: Extend the root filesystem to use the full disk
+      become: true
       community.general.lvol:
         vg: fedora
         lv: root
         size: +100%FREE
-      # ansible.builtin.command: lvextend -r -l +100%FREE /dev/mapper/fedora-root
-      # register: lab_lvextend
-      # changed_when: "'successfully resized' in lab_lvextend.stdout"
-      # failed_when: false
 
     - name: Setting the hostname
+      become: true
       ansible.builtin.hostname:
         name: "{{ lab_hostname }}"
-      become: true
 
     - name: Software Installation and Upgrade
       become: true
@@ -204,6 +201,7 @@
             state: started
 
     - name: Cockpit
+      become: true
       block:
 
         - name: Allow unencrypted Cockpit through the lab port forward
@@ -220,53 +218,76 @@
             enabled: true
             state: started
 
-    # - name: Access and security
-    #   tags: security
-    #   block:
+    - name: Access and security
+      become: true
+      block:
 
-    #     - name: Password-less sudo for the student
-    #       ansible.builtin.copy:
-    #         dest: "/etc/sudoers.d/{{ lab_user }}"
-    #         content: "{{ lab_user }} ALL=(ALL) NOPASSWD: ALL\n"
-    #         mode: "0440"
-    #         validate: /usr/sbin/visudo -cf %s
+        - name: Password-less sudo for the student
+          ansible.builtin.copy:
+            dest: "/etc/sudoers.d/{{ lab_user }}"
+            content: "{{ lab_user }} ALL=(ALL) NOPASSWD: ALL\n"
+            mode: "0440"
+            validate: /usr/sbin/visudo -cf %s
 
-    #     - name: Enable systemd lingering (rootless podman, user services)
-    #       ansible.builtin.command: loginctl enable-linger {{ lab_user }}
-    #       args:
-    #         creates: "/var/lib/systemd/linger/{{ lab_user }}"
+        - name: Create support account
+          ansible.builtin.user:
+            name: support
+            state: present
+            password: "{{ lookup('password', 'support') }}"
+            shell: /bin/bash
+            groups: wheel
+            home: /home/support
 
-    #     - name: Enable sshd and firewalld
-    #       ansible.builtin.systemd_service:
-    #         name: "{{ item }}"
-    #         enabled: true
-    #         state: started
-    #       loop:
-    #         - sshd
-    #         - firewalld
+        - name: Password-less sudo for the support account
+          ansible.builtin.copy:
+            dest: "/etc/sudoers.d/support"
+            content: "support ALL=(ALL) NOPASSWD: ALL\n"
+            mode: "0440"
+            validate: /usr/sbin/visudo -cf %s
 
-    #     - name: Open firewall services
-    #       ansible.posix.firewalld:
-    #         service: "{{ item }}"
-    #         permanent: true
-    #         immediate: true
-    #         state: enabled
-    #       loop:
-    #         - ssh
-    #         - cockpit
+        - name: Add to the libvirt group the {{ lab_user }}
+          ansible.builtin.user:
+            name: "{{ lab_user }}"
+            groups: libvirt
+            append: true
+            state: present
 
-    #     - name: Open code-server port
-    #       ansible.posix.firewalld:
-    #         port: 8080/tcp
-    #         permanent: true
-    #         immediate: true
-    #         state: enabled
+        - name: Enable systemd lingering (rootless podman, user services)
+          ansible.builtin.command: loginctl enable-linger {{ lab_user }}
+          args:
+            creates: "/var/lib/systemd/linger/{{ lab_user }}"
 
-    # - name: Final message
-    #   tags: final
-    #   ansible.builtin.debug:
-    #     msg:
-    #       - "Control node ready for {{ lab_user }}."
-    #       - "After the reboot open http://localhost:8080 (code-server) and http://localhost:9090 (Cockpit)."
-    #       - "Next: Chapter 3 explains how the control node reaches the managed nodes."
+        - name: Enable sshd and firewalld
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            enabled: true
+            state: started
+          loop:
+            - sshd
+            - firewalld
+
+        - name: Open firewall services
+          ansible.posix.firewalld:
+            service: "{{ item }}"
+            permanent: true
+            immediate: true
+            state: enabled
+          loop:
+            - ssh
+            - cockpit
+
+        - name: Open code-server port
+          ansible.posix.firewalld:
+            port: "{{ item }}"
+            permanent: true
+            immediate: true
+            state: enabled
+          loop:
+            - 8080/tcp
+
+    - name: Final message
+      ansible.builtin.debug:
+        msg:
+          - "Control node ready for {{ lab_user }}."
+          - "After the reboot open http://localhost:8080 (code-server) and http://localhost:9090 (Cockpit)."
 ...
