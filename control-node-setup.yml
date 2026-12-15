@@ -80,6 +80,7 @@
       become: true
 
     - name: Software Installation and Upgrade
+      become: true
       block:
 
         - name: Upgrade all packages
@@ -91,6 +92,11 @@
         - name: Install control node packages
           ansible.builtin.dnf:
             name: "{{ control_packages }}"
+            state: present
+
+        - name: Install virtualization group
+          ansible.builtin.dnf:
+            name: "@virtualization"
             state: present
 
     # - name: Ansible development tools for the student (Book 2)
