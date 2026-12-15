@@ -233,7 +233,7 @@
           ansible.builtin.user:
             name: support
             state: present
-            password: "{{ lookup('password', 'support') }}"
+            password: "$6$QVbdrtVKFq71GvUA$N9ktlq1bJLDqQVpwPsJz90xb6zjJX73OKSVBlKpXAGdNl8Kzevup02AtsT7r94Vi22J0BoUb6IkOzziU8xYTu0"
             shell: /bin/bash
             groups: wheel
             home: /home/support
