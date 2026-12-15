@@ -76,7 +76,7 @@
       - davidanson.vscode-markdownlint
       - esbenp.prettier-vscode
       - foxundermoon.shell-format
-      - github.vscode-github-actions 
+      - github.vscode-github-actions
       - mads-hartmann.bash-ide-vscode
       - mgesbert.python-path
       - ms-azuretools.vscode-containers
@@ -96,11 +96,14 @@
   tasks:
 
     - name: Extend the root filesystem to use the full disk
-      ansible.builtin.command: lvextend -r -l +100%FREE /dev/mapper/fedora-root
-      register: lab_lvextend
-      changed_when: "'successfully resized' in lab_lvextend.stdout"
-      failed_when: false
-      become: true
+      community.general.lvol:
+        vg: fedora
+        lv: root
+        size: +100%FREE
+      # ansible.builtin.command: lvextend -r -l +100%FREE /dev/mapper/fedora-root
+      # register: lab_lvextend
+      # changed_when: "'successfully resized' in lab_lvextend.stdout"
+      # failed_when: false
 
     - name: Setting the hostname
       ansible.builtin.hostname:
