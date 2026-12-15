@@ -95,19 +95,19 @@
   tasks:
 
     - name: Extend the root filesystem to use the full disk
-      become: true
+      # become: true
       community.general.lvol:
         vg: fedora
         lv: root
         size: +100%FREE
 
     - name: Setting the hostname
-      become: true
+      # become: true
       ansible.builtin.hostname:
         name: "{{ lab_hostname }}"
 
     - name: Software Installation and Upgrade
-      become: true
+      # become: true
       block:
 
         - name: Upgrade all packages
@@ -145,7 +145,7 @@
           loop: "{{ ansible_collections }}"
 
     - name: Visual Studio Code Server
-      become: true
+      # become: true
       block:
 
         - name: Check if code-server is installed
@@ -200,7 +200,7 @@
             state: started
 
     - name: Cockpit
-      become: true
+      # become: true
       block:
 
         - name: Allow unencrypted Cockpit through the lab port forward
@@ -218,7 +218,7 @@
             state: started
 
     - name: Access and security
-      become: true
+      # become: true
       block:
 
         - name: Password-less sudo for the student
@@ -289,18 +289,24 @@
       become_user: "{{ lab_user }}"
       block:
 
-        - name: Enable and start podman socket
-          ansible.builtin.command: systemctl --user enable --now podman.socket
-          register: lab_podman_socket
-          changed_when: "'enabled' in lab_podman_socket.stdout"
-
-        - name: Create lab workspace directory
-          ansible.builtin.file:
-            path: "{{ lab_workspace }}"
-            state: directory
+        - name: Add XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS to the .bashrc file
+          ansible.builtin.lineinfile:
+            path: "{{ lab_home }}/.bashrc"
+            line: "{{ item }}"
+            state: present
+            create: true
             owner: "{{ lab_user }}"
             group: "{{ lab_user }}"
-            mode: "0700"
+            mode: "0644"
+          loop:
+            - "export XDG_RUNTIME_DIR=/run/user/{{ lab_user }}"
+            - "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus"
+
+        - name: Enable and start podman socket with XDG and DBUS environment variables
+          ansible.builtin.command: XDG_RUNTIME_DIR=/run/user/{{ lab_user }} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus systemctl --user enable --now podman.socket
+          register: lab_podman_socket
+          changed_when: "'enabled' in lab_podman_socket.stdout"
+          failed_when: false
 
         - name: Create keys directory
           ansible.builtin.file:
@@ -325,12 +331,6 @@
             src: "{{ lab_home }}/.ssh/id_ansible_ed25519.pub"
             dest: "{{ lab_workspace }}/keys/authorized_keys"
             mode: "0644"
-
-
-
-
-
-
 
     - name: Final message
       ansible.builtin.debug:
