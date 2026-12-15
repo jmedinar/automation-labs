@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Author: Juan Medina
 # Description: Prepare the Fedora Server control node ("control") for the Automation with Ansible course.
-# Usage (on the AutomationLab VM console, as your regular user): sudo bash control-node-init.sh
 set -o pipefail
 
 # --- Configuration ---
-PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/<COURSE_ORG>/ansible-labs/refs/heads/main/lab/control-node-setup.yml}"
+PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/control-node-setup.yml}"
 PLAYBOOK_TAGS="${PLAYBOOK_TAGS:-network,storage,packages,devtools,codeserver,cockpit,security,final}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # --- End Configuration ---
