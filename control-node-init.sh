@@ -39,7 +39,7 @@ if ! curl -fL --connect-timeout 15 --max-time 60 -o "${PLAYBOOK}" "${PLAYBOOK_UR
 fi
 
 ansible-galaxy collection install -U ansible.posix community.general >/dev/null
-ansible-playbook -K -v -i 'localhost,' -c local "${PLAYBOOK}"
+ansible-playbook -K -i 'localhost,' -c local "${PLAYBOOK}"
 
 echo "Setup completed! The system will reboot in 20 seconds (Ctrl+C to cancel)."
 sleep 20

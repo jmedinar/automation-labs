@@ -200,23 +200,22 @@
             enabled: true
             state: started
 
-    # - name: Cockpit
-    #   tags: cockpit
-    #   block:
+    - name: Cockpit
+      block:
 
-    #     - name: Allow unencrypted Cockpit through the lab port forward
-    #       community.general.ini_file:
-    #         path: /etc/cockpit/cockpit.conf
-    #         section: WebService
-    #         option: AllowUnencrypted
-    #         value: "true"
-    #         mode: "0644"
+        - name: Allow unencrypted Cockpit through the lab port forward
+          community.general.ini_file:
+            path: /etc/cockpit/cockpit.conf
+            section: WebService
+            option: AllowUnencrypted
+            value: "true"
+            mode: "0644"
 
-    #     - name: Enable Cockpit socket
-    #       ansible.builtin.systemd_service:
-    #         name: cockpit.socket
-    #         enabled: true
-    #         state: started
+        - name: Enable Cockpit socket
+          ansible.builtin.systemd_service:
+            name: cockpit.socket
+            enabled: true
+            state: started
 
     # - name: Access and security
     #   tags: security
