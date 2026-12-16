@@ -103,19 +103,16 @@
   tasks:
 
     - name: Extend the root filesystem to use the full disk
-      # become: true
       community.general.lvol:
         vg: fedora
         lv: root
         size: +100%FREE
 
     - name: Setting the hostname
-      # become: true
       ansible.builtin.hostname:
         name: "{{ lab_hostname }}"
 
     - name: Software Installation and Upgrade
-      # become: true
       block:
 
         - name: Upgrade all packages
@@ -153,7 +150,6 @@
           loop: "{{ ansible_collections }}"
 
     - name: Visual Studio Code Server
-      # become: true
       block:
 
         - name: Check if code-server is installed
@@ -208,7 +204,6 @@
             state: started
 
     - name: Cockpit
-      # become: true
       block:
 
         - name: Allow unencrypted Cockpit through the lab port forward
@@ -226,7 +221,6 @@
             state: started
 
     - name: Access and security
-      # become: true
       block:
 
         - name: Password-less sudo for the student
