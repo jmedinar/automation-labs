@@ -319,7 +319,7 @@
             group: "{{ lab_user }}"
             mode: "0700"
 
-        - name: Create .ssh directory
+        - name: Create ssh directory
           ansible.builtin.file:
             path: "{{ lab_home }}/.ssh"
             state: directory
