@@ -222,7 +222,7 @@
         #     owner: "{{ lab_user }}"
         #     group: "{{ lab_user }}"
         #     mode: "0644"
-        
+
         # - name: Change the color theme to "Dark+"
         #   ansible.builtin.lineinfile:
         #     path: "{{ lab_home }}/.config/code-server/User/settings.json"
