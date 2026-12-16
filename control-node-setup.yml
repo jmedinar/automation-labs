@@ -319,6 +319,14 @@
             group: "{{ lab_user }}"
             mode: "0700"
 
+        - name: Create .ssh directory
+          ansible.builtin.file:
+            path: "{{ lab_home }}/.ssh"
+            state: directory
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0700"
+
         - name: Create authorized_keys
           community.crypto.openssh_keypair:
             path: "{{ lab_home }}/.ssh/id_ansible_ed25519"
