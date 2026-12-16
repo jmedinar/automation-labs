@@ -23,7 +23,6 @@
         - ansible
         - ansible-playbook
         - ansible-lint
-        - ansible-navigator
         - git
         - podman
         - nodectl
