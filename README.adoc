@@ -4,60 +4,14 @@
 
 This directory supports the lab every student uses.
 
-== Automated build (KVM / libvirt)
-
-`kvm/create-lab.yml` is the student-sized version of the instructor AAP lab in `clusterSetup/` (see `clusterSetup/README.adoc`). Both create VMs with `virt-install` from an Ansible playbook; the differences are:
-
-[options="header",cols="1,2,2"]
-|===
-| | `clusterSetup/` (instructor AAP lab) | `lab/kvm/` (student lab)
-| OS | RHEL 9 DVD ISO + subscription | Fedora Cloud qcow2 (no subscription)
-| Provisioning | Kickstart (`ks.cfg.j2`) via `--initrd-inject` | cloud-init seed ISO via `--import`
-| VMs | 5 x 6 vCPU / 18 GB / 150 GB | 1 x 4 vCPU / 8 GB / 40 GB + 1-2 x 1 vCPU / 2 GB / 15 GB
-| Network | libvirt `default` + `/etc/hosts` from DHCP leases | dedicated `automation` network with fixed DHCP leases (192.168.100.0/24)
-| Time to ready | ~30-45 min | ~2-5 min
-|===
-
-[source,shell]
-----
-cd lab/kvm
-ansible-galaxy collection install -r requirements.yml
-ansible-playbook create-lab.yml -K
-# wait ~2 minutes, then
-ssh control
-git clone https://github.com/<COURSE_ORG>/ansible-labs.git      # TODO: student-facing repo
-sudo SKIP_NETWORK=true bash ansible-labs/lab/control-node-init.sh  # IPs already fixed by libvirt DHCP
-----
-
-Destroy everything: `ansible-playbook create-lab.yml -K -e lab_state=absent`
-
-NOTE: In the KVM build, managed nodes already have the `student` account with the password `student` (override with `-e lab_node_password=...`), so you do not run `managed-node-init.sh` there.
-
 == Control node setup (students)
 
 Students install Fedora Server in a VM themselves, then run one command. They never clone this repository: the init script downloads the playbook, and the playbook downloads only the `managed-nodes/` artifacts.
 
 [source,shell]
 ----
-curl -fsSLO https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/control-node-init.sh
-sudo bash control-node-init.sh
+curl -fsSLO https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/control-node-init.sh | sudo bash
 ----
-
-Test a branch before students get it: `sudo LAB_REF=my-branch bash control-node-init.sh`.
-
-What the setup leaves on the control node:
-
-[options="header",cols="2,3"]
-|===
-| Path | Purpose
-| `/usr/local/bin/nodectl` | The only tool students need to manage the nodes
-| `/etc/nodectl.conf` | nodectl settings (student user, lab dir, network, download URL)
-| `nodectl.service` | Brings back the active lab after a reboot
-| `~/.ssh/id_ansible_ed25519` | Lab SSH key; its public half is baked into the node image
-| `~/.ansible.cfg` | Uses `~/.lab/inventory.ini` and the lab key
-| `~/.lab/managed-nodes/` | Containerfile and lab definitions (`labs/<name>/`)
-| `~/.lab/inventory.ini` | Inventory of the active lab, replaced by `nodectl start`
-|===
 
 == Managed nodes and nodectl
 
@@ -75,6 +29,7 @@ nodectl destroy all         # delete every node
 nodectl console node1       # root shell without SSH (rescue a broken node)
 nodectl update              # download new labs and nodectl from this repo
 nodectl build               # rebuild the node image after a Containerfile change
+nodectl help                # show all commands
 ----
 
 Only one lab runs at a time. `nodectl start <lab>` copies that lab's `inventory.ini` to `~/.lab/inventory.ini` (keeping a `.bak` copy if the student had edited it) and writes the node names to `/etc/hosts`. The inventories are static files on purpose: students read a real inventory instead of a dynamic one.
