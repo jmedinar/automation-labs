@@ -303,7 +303,10 @@
             - "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus"
 
         - name: Enable and start podman socket with XDG and DBUS environment variables
-          ansible.builtin.command: XDG_RUNTIME_DIR=/run/user/{{ lab_user }} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus systemctl --user enable --now podman.socket
+          ansible.builtin.command: |
+            XDG_RUNTIME_DIR=/run/user/{{ lab_user }} \
+            DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus \
+            systemctl --user enable --now podman.socket
           register: lab_podman_socket
           changed_when: "'enabled' in lab_podman_socket.stdout"
           failed_when: false
