@@ -98,7 +98,6 @@
       - tamasfe.even-better-toml
       - xjchen.cursor-viewer
       - yzane.markdown-pdf
-      - asciidoctor.asciidoctor-vscode
 
   tasks:
 
@@ -195,7 +194,7 @@
           loop: "{{ code_server_extensions }}"
           register: lab_ext
           changed_when: "'was successfully installed' in lab_ext.stdout"
-          failed_when: false
+          failed_when: lab_ext.rc != 0
 
         - name: Enable code-server for the student
           ansible.builtin.systemd_service:
@@ -203,35 +202,27 @@
             enabled: true
             state: started
 
-        # - name: Make code-server not to prompt to trust the home directory
-        #   ansible.builtin.lineinfile:
-        #     path: "{{ lab_home }}/.config/code-server/User/settings.json"
-        #     line: "    \"security.workspace.trust.enabled\": false"
-        #     state: present
-        #     create: true
-        #     owner: "{{ lab_user }}"
-        #     group: "{{ lab_user }}"
-        #     mode: "0644"
+        - name: Create code-server user settings directory
+          become: true
+          become_user: "{{ lab_user }}"   # so ~/.local and ~/.local/share are owned by the student too
+          ansible.builtin.file:
+            path: "{{ lab_home }}/.local/share/code-server/User"
+            state: directory
+            mode: "0755"
 
-        # - name: Hide the hidden files in VS Code
-        #   ansible.builtin.lineinfile:
-        #     path: "{{ lab_home }}/.config/code-server/User/settings.json"
-        #     line: "    \"files.exclude\": { \"**/.*\": true }"
-        #     state: present
-        #     create: true
-        #     owner: "{{ lab_user }}"
-        #     group: "{{ lab_user }}"
-        #     mode: "0644"
-
-        # - name: Change the color theme to "Dark+"
-        #   ansible.builtin.lineinfile:
-        #     path: "{{ lab_home }}/.config/code-server/User/settings.json"
-        #     line: "    \"workbench.colorTheme\": \"Dark+\"
-        #     state: present
-        #     create: true
-        #     owner: "{{ lab_user }}"
-        #     group: "{{ lab_user }}"
-        #     mode: "0644"
+        - name: Configure code-server user settings
+          ansible.builtin.copy:
+            dest: "{{ lab_home }}/.local/share/code-server/User/settings.json"
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0644"
+            force: false   # don't overwrite changes the student makes later
+            content: |
+              {
+                "security.workspace.trust.enabled": false,
+                "files.exclude": { "**/.*": true },
+                "workbench.colorTheme": "Default Dark+"
+              }
 
     - name: Cockpit
       block:
