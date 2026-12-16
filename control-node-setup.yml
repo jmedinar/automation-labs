@@ -305,6 +305,12 @@
             enabled: true
             state: started
 
+        - name: Set XDG at ~/.bashrc
+          ansible.builtin.lineinfile:
+            path: "{{ lab_home }}/.bashrc"
+            line: "export XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[lab_user][1] }}"
+            state: present
+
         - name: Create the lab workspace and ssh directories
           ansible.builtin.file:
             path: "{{ item }}"
