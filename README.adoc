@@ -32,3 +32,58 @@ sudo SKIP_NETWORK=true bash ansible-labs/lab/control-node-init.sh  # IPs already
 Destroy everything: `ansible-playbook create-lab.yml -K -e lab_state=absent`
 
 NOTE: In the KVM build, managed nodes already have the `student` account with the password `student` (override with `-e lab_node_password=...`), so you do not run `managed-node-init.sh` there.
+
+== Control node setup (students)
+
+Students install Fedora Server in a VM themselves, then run one command. They never clone this repository: the init script downloads the playbook, and the playbook downloads only the `managed-nodes/` artifacts.
+
+[source,shell]
+----
+curl -fsSLO https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/control-node-init.sh
+sudo bash control-node-init.sh
+----
+
+Test a branch before students get it: `sudo LAB_REF=my-branch bash control-node-init.sh`.
+
+What the setup leaves on the control node:
+
+[options="header",cols="2,3"]
+|===
+| Path | Purpose
+| `/usr/local/bin/nodectl` | The only tool students need to manage the nodes
+| `/etc/nodectl.conf` | nodectl settings (student user, lab dir, network, download URL)
+| `nodectl.service` | Brings back the active lab after a reboot
+| `~/.ssh/id_ansible_ed25519` | Lab SSH key; its public half is baked into the node image
+| `~/.ansible.cfg` | Uses `~/.lab/inventory.ini` and the lab key
+| `~/.lab/managed-nodes/` | Containerfile and lab definitions (`labs/<name>/`)
+| `~/.lab/inventory.ini` | Inventory of the active lab, replaced by `nodectl start`
+|===
+
+== Managed nodes and nodectl
+
+Managed nodes are rootful Podman containers running systemd and sshd on the `labnet` network (`10.8.0.0/24`), so each node has its own IP address and behaves like a small server. nodectl runs Podman through `sudo`, so students never type a container command.
+
+[source,shell]
+----
+nodectl list                # labs available (* = active)
+nodectl start general       # start a lab; removes the nodes of any other lab first
+nodectl status              # nodes, state and IP
+nodectl ssh node1           # or simply: ssh node1
+nodectl stop all            # stop the nodes; changes are kept
+nodectl reset               # destroy and recreate the active lab: clean nodes
+nodectl destroy all         # delete every node
+nodectl console node1       # root shell without SSH (rescue a broken node)
+nodectl update              # download new labs and nodectl from this repo
+nodectl build               # rebuild the node image after a Containerfile change
+----
+
+Only one lab runs at a time. `nodectl start <lab>` copies that lab's `inventory.ini` to `~/.lab/inventory.ini` (keeping a `.bak` copy if the student had edited it) and writes the node names to `/etc/hosts`. The inventories are static files on purpose: students read a real inventory instead of a dynamic one.
+
+=== Adding a lab
+
+. Create `managed-nodes/labs/<name>/compose.yml` and `inventory.ini` (copy `labs/general/`).
+. Give each node a unique `ipv4_address` in `10.8.0.0/24`, and use the same address as its `ansible_host` in the inventory.
+. Put a `# Description:` line at the top of `compose.yml`; `nodectl list` shows it.
+. Push to `main`. Students run `nodectl update` and then `nodectl start <name>`.
+
+Container names can repeat between labs (every lab can have a `node1`), because starting a lab removes the nodes of the previous one.

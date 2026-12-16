@@ -9,6 +9,14 @@
     lab_home: "/home/{{ lab_user }}"
     lab_hostname: control
     lab_workspace: "{{ lab_home }}/.lab"
+    # Where the lab artifacts come from (control-node-init.sh can override these).
+    lab_repo: jmedinar/automation-labs
+    lab_ref: main
+    lab_raw_url: "https://raw.githubusercontent.com/{{ lab_repo }}/refs/heads/{{ lab_ref }}"
+    lab_archive_url: "https://github.com/{{ lab_repo }}/archive/refs/heads/{{ lab_ref }}.tar.gz"
+    lab_default: general              # lab started at the end of the setup
+    lab_network_subnet: 10.8.0.0/24
+    lab_network_gateway: 10.8.0.1
     control_packages:
       - gcc
       - make
@@ -285,49 +293,38 @@
             - 8080/tcp
 
     - name: User configurations
-      become: true
-      become_user: "{{ lab_user }}"
       block:
 
-        - name: Add XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS to the .bashrc file
-          ansible.builtin.lineinfile:
-            path: "{{ lab_home }}/.bashrc"
-            line: "{{ item }}"
-            state: present
-            create: true
+        - name: Look up the student's UID
+          ansible.builtin.getent:
+            database: passwd
+            key: "{{ lab_user }}"
+
+        - name: Enable the rootless podman socket for the student (ansible-navigator, VS Code)
+          become: true
+          become_user: "{{ lab_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[lab_user][1] }}"
+          ansible.builtin.systemd_service:
+            name: podman.socket
+            scope: user
+            enabled: true
+            state: started
+
+        - name: Create the lab workspace and ssh directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
             owner: "{{ lab_user }}"
             group: "{{ lab_user }}"
-            mode: "0644"
+            mode: "0700"
           loop:
-            - "export XDG_RUNTIME_DIR=/run/user/{{ lab_user }}"
-            - "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus"
+            - "{{ lab_workspace }}"
+            - "{{ lab_home }}/.ssh"
 
-        - name: Enable and start podman socket with XDG and DBUS environment variables
-          ansible.builtin.command: |
-            XDG_RUNTIME_DIR=/run/user/{{ lab_user }} \
-            DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_user }}/bus \
-            systemctl --user enable --now podman.socket
-          register: lab_podman_socket
-          changed_when: "'enabled' in lab_podman_socket.stdout"
-          failed_when: false
-
-        - name: Create keys directory
-          ansible.builtin.file:
-            path: "{{ lab_workspace }}/keys"
-            state: directory
-            owner: "{{ lab_user }}"
-            group: "{{ lab_user }}"
-            mode: "0700"
-
-        - name: Create ssh directory
-          ansible.builtin.file:
-            path: "{{ lab_home }}/.ssh"
-            state: directory
-            owner: "{{ lab_user }}"
-            group: "{{ lab_user }}"
-            mode: "0700"
-
-        - name: Create authorized_keys
+        - name: Create the lab SSH key (kept on re-runs so existing nodes keep working)
+          become: true
+          become_user: "{{ lab_user }}"
           community.crypto.openssh_keypair:
             path: "{{ lab_home }}/.ssh/id_ansible_ed25519"
             type: ed25519
@@ -335,17 +332,103 @@
             backend: cryptography
             passphrase: ""
             state: present
+
+        - name: SSH client settings for the lab nodes (they are recreated with new host keys)
+          ansible.builtin.blockinfile:
+            path: "{{ lab_home }}/.ssh/config"
+            create: true
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0600"
+            marker: "# {mark} automation-lab nodes"
+            block: |
+              Host node* 10.8.0.*
+                User student
+                IdentityFile ~/.ssh/id_ansible_ed25519
+                StrictHostKeyChecking no
+                UserKnownHostsFile /dev/null
+                LogLevel ERROR
+
+    - name: Managed nodes (containers controlled by nodectl)
+      block:
+
+        - name: Install nodectl
+          ansible.builtin.get_url:
+            url: "{{ lab_raw_url }}/managed-nodes/nodectl"
+            dest: /usr/local/bin/nodectl
+            mode: "0755"
             force: true
 
-        - name: Copy authorized_keys to the authorized_keys file
+        - name: Configure nodectl
           ansible.builtin.copy:
-            src: "{{ lab_home }}/.ssh/id_ansible_ed25519.pub"
-            dest: "{{ lab_workspace }}/keys/authorized_keys"
+            dest: /etc/nodectl.conf
             mode: "0644"
+            content: |
+              # Read by /usr/local/bin/nodectl. Written by control-node-setup.yml.
+              LAB_USER={{ lab_user }}
+              LAB_DIR={{ lab_workspace }}
+              LAB_NETWORK=labnet
+              LAB_SUBNET={{ lab_network_subnet }}
+              LAB_GATEWAY={{ lab_network_gateway }}
+              LAB_ARCHIVE_URL={{ lab_archive_url }}
+
+        - name: Download the labs, Containerfile and bash completion
+          ansible.builtin.command: /usr/local/bin/nodectl update
+          changed_when: true
+
+        - name: Install the student's Ansible configuration (keeps local edits)
+          ansible.builtin.copy:
+            src: "{{ lab_workspace }}/managed-nodes/ansible.cfg"
+            dest: "{{ lab_home }}/.ansible.cfg"
+            remote_src: true
+            force: false
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0644"
+
+        - name: Start the active lab at boot
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/nodectl.service
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Start the active Ansible lab nodes
+              Wants=network-online.target
+              After=network-online.target
+
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=/usr/local/bin/nodectl boot
+
+              [Install]
+              WantedBy=multi-user.target
+
+        - name: Enable nodectl.service
+          ansible.builtin.systemd_service:
+            name: nodectl.service
+            enabled: true
+            daemon_reload: true
+
+        - name: Check for the node image
+          ansible.builtin.command: podman image exists localhost/lab-node:latest
+          register: lab_image
+          changed_when: false
+          failed_when: false
+
+        - name: Build the node image
+          ansible.builtin.command: /usr/local/bin/nodectl build
+          when: lab_image.rc != 0
+          changed_when: true
+
+        - name: Start the default lab
+          ansible.builtin.command: /usr/local/bin/nodectl start {{ lab_default }}
+          changed_when: true
 
     - name: Final message
       ansible.builtin.debug:
         msg:
           - "Control node ready for {{ lab_user }}."
           - "After the reboot open http://localhost:8080 (code-server) and http://localhost:9090 (Cockpit)."
+          - "Managed nodes: run 'nodectl status' (lab '{{ lab_default }}' starts automatically). Help: nodectl help"
 ...

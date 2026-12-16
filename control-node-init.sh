@@ -4,8 +4,10 @@
 set -o pipefail
 
 # --- Configuration ---
-PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/control-node-setup.yml}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Override to test a fork or branch: sudo LAB_REF=my-branch bash control-node-init.sh
+LAB_REPO="${LAB_REPO:-jmedinar/automation-labs}"
+LAB_REF="${LAB_REF:-main}"
+PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/${LAB_REPO}/refs/heads/${LAB_REF}/control-node-setup.yml}"
 # --- End Configuration ---
 
 if [[ ${UID} -ne 0 ]]; then
@@ -38,8 +40,12 @@ if ! curl -fL --connect-timeout 15 --max-time 60 -o "${PLAYBOOK}" "${PLAYBOOK_UR
     exit 3
 fi
 
-ansible-galaxy collection install -U ansible.posix community.general >/dev/null
-ansible-playbook -i 'localhost,' "${PLAYBOOK}"
+# Every collection the playbook uses must exist before it loads.
+ansible-galaxy collection install -U ansible.posix community.general community.crypto >/dev/null
+if ! ansible-playbook -i 'localhost,' -e "lab_repo=${LAB_REPO}" -e "lab_ref=${LAB_REF}" "${PLAYBOOK}"; then
+    echo "Error: the setup playbook failed; fix the error above and run this script again." >&2
+    exit 4
+fi
 
 echo "Setup completed! The system will reboot in 20 seconds (Ctrl+C to cancel)."
 sleep 20

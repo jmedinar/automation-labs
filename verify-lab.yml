@@ -2,6 +2,7 @@
 # Lab readiness check (Appendix A / Chapter 3). Run on the control node:
 #   ansible-playbook verify-lab.yml
 #   ansible-playbook verify-lab.yml -e lab_nodes=node1,node2
+# The nodes come from "nodectl start <lab>"; nodectl adds them to /etc/hosts.
 # Copy the final summary into your Assignment 1 submission.
 - name: Verify the control node
   hosts: localhost
@@ -9,20 +10,15 @@
   gather_facts: true
 
   vars:
-    lab_nodes: node1
+    lab_nodes: node1,node2,node3,node4
     lab_user_remote: student
     lab_key: ~/.ssh/id_ansible_ed25519
-    lab_node_ports:
-      node1: 2221
-      node2: 2222
-      node3: 2223
-      node4: 2224
     lab_results: []
 
   tasks:
 
     - name: Check required commands
-      ansible.builtin.command: "{{ item }} --version"
+      ansible.builtin.command: "{{ item }} {{ 'help' if item == 'nodectl' else '--version' }}"
       loop:
         - ansible
         - ansible-playbook
@@ -30,6 +26,7 @@
         - ansible-navigator
         - git
         - podman
+        - nodectl
       register: lab_cmds
       changed_when: false
       failed_when: false
@@ -57,8 +54,8 @@
     - name: Test key-based SSH and sudo on each managed node
       ansible.builtin.command: >-
         ssh -i {{ lab_key }} -o BatchMode=yes -o ConnectTimeout=5
-        -o StrictHostKeyChecking=accept-new -p {{ lab_node_ports[item] }}
-        {{ lab_user_remote }}@127.0.0.1 sudo -n true
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+        {{ lab_user_remote }}@{{ item }} sudo -n true
       loop: "{{ lab_nodes.split(',') | map('trim') | list }}"
       register: lab_ssh
       changed_when: false

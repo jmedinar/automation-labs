@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# Author: Juan Medina
+# Description: Control the managed nodes of the Automation with Ansible lab.
+#              Students use it without needing to know Podman. Run: nodectl help
+#
+# A "lab" is a directory under ~/.lab/managed-nodes/labs/<name>/ with:
+#   compose.yml    the containers (nodes) of the lab
+#   inventory.ini  the Ansible inventory; copied to ~/.lab/inventory.ini on start
+# Only one lab runs at a time. Containers run rootful so every node has a real,
+# reachable IP address on the lab network; nodectl re-runs itself with sudo.
+set -o errexit -o nounset -o pipefail
+
+# --- Defaults (override in /etc/nodectl.conf, written by control-node-setup.yml) ---
+LAB_USER="${SUDO_USER:-${USER:-root}}"
+LAB_DIR=""
+LAB_IMAGE="localhost/lab-node:latest"
+LAB_NETWORK="labnet"
+LAB_SUBNET="10.8.0.0/24"
+LAB_GATEWAY="10.8.0.1"
+LAB_ARCHIVE_URL="https://github.com/jmedinar/automation-labs/archive/refs/heads/main.tar.gz"
+LAB_NODE_USER="student"
+HOSTS_FILE="/etc/hosts"
+STATE_DIR="/var/lib/nodectl"
+BIN_DIR="/usr/local/bin"
+COMPLETION_DIR="/etc/bash_completion.d"
+# --- End defaults ---
+
+NODECTL_CONF="${NODECTL_CONF:-/etc/nodectl.conf}"
+# shellcheck source=/dev/null
+[[ -r "${NODECTL_CONF}" ]] && source "${NODECTL_CONF}"
+
+LAB_HOME="$(getent passwd "${LAB_USER}" | cut -d: -f6)"
+LAB_DIR="${LAB_DIR:-${LAB_HOME}/.lab}"
+NODES_DIR="${LAB_DIR}/managed-nodes"
+LABS_DIR="${NODES_DIR}/labs"
+INVENTORY="${LAB_DIR}/inventory.ini"
+SSH_KEY="${SSH_KEY:-${LAB_HOME}/.ssh/id_ansible_ed25519}"
+LOG="${STATE_DIR}/nodectl.log"
+
+usage() {
+    cat <<EOF
+Usage: nodectl <command> [lab|node]
+
+Labs
+  list                  Show the available labs (* = active lab)
+  status                Show the nodes that exist and their IP addresses
+  start <lab>           Start a lab (removes the nodes of any other lab first)
+  stop <lab|all>        Stop nodes; their changes are kept until destroyed
+  restart <lab|all>     Restart nodes
+  reset [lab]           Destroy and recreate nodes: a clean, fresh lab
+  destroy <lab|all>     Delete nodes and everything changed on them
+
+Nodes
+  ssh <node>            Open an SSH session to a node as ${LAB_NODE_USER}
+  console <node>        Open a root shell on a node without SSH (rescue)
+  inventory             Show the inventory of the active lab
+
+Maintenance
+  build                 Rebuild the node image (then run: nodectl reset)
+  update                Download the latest labs and nodectl from the course repo
+  help                  Show this help
+
+Examples
+  nodectl start general
+  nodectl status
+  nodectl ssh node1
+  nodectl stop all
+EOF
+}
+
+die() { echo "nodectl: $*" >&2; exit 1; }
+info() { echo "==> $*"; }
+
+# Run a command with its output sent to the log; show the log tail on failure.
+run() {
+    echo "+ $*" >>"${LOG}"
+    if ! "$@" >>"${LOG}" 2>&1; then
+        tail -n 15 "${LOG}" >&2
+        die "command failed: $*  (full log: ${LOG})"
+    fi
+}
+
+labs() {
+    local d
+    for d in "${LABS_DIR}"/*/; do
+        [[ -s "${d}compose.yml" ]] && basename "${d}"
+    done
+    return 0
+}
+
+require_lab() {
+    [[ -n "${1:-}" ]] || die "missing lab name. Available labs: $(labs | xargs)"
+    [[ -s "${LABS_DIR}/$1/compose.yml" ]] || die "unknown lab '$1'. Available labs: $(labs | xargs)"
+}
+
+active_lab() { cat "${STATE_DIR}/active" 2>/dev/null || true; }
+
+# Names of the containers that belong to a lab (podman-compose labels them).
+lab_containers() {
+    podman ps -a --filter "label=io.podman.compose.project=$1" --format '{{.Names}}'
+}
+
+compose() {
+    local lab="$1"; shift
+    run podman-compose --project-name "${lab}" --file "${LABS_DIR}/${lab}/compose.yml" "$@"
+}
+
+# "ip name" pairs taken from the ansible_host values of a lab inventory.
+lab_hosts() {
+    local inv="${LABS_DIR}/$1/inventory.ini"
+    [[ -r "${inv}" ]] || return 0
+    awk '/^[[:space:]]*[#;]/ { next }
+         match($0, /ansible_host=[^[:space:]]+/) { print substr($0, RSTART + 13, RLENGTH - 13), $1 }' \
+        "${inv}" | sort -u
+}
+
+# Lab names to act on: "all" means every lab that has nodes.
+targets() {
+    local lab
+    if [[ "${1:-}" == "all" ]]; then
+        for lab in $(labs); do
+            [[ -n "$(lab_containers "${lab}")" ]] && echo "${lab}"
+        done
+        return 0
+    fi
+    require_lab "${1:-}"
+    echo "$1"
+}
+
+ensure_network() {
+    podman network exists "${LAB_NETWORK}" && return 0
+    info "Creating lab network ${LAB_NETWORK} (${LAB_SUBNET})"
+    run podman network create --subnet "${LAB_SUBNET}" --gateway "${LAB_GATEWAY}" "${LAB_NETWORK}"
+}
+
+ensure_image() {
+    podman image exists "${LAB_IMAGE}" || cmd_build
+}
+
+# Rewrite the nodectl block of /etc/hosts so "ssh node1" works for the active lab.
+sync_hosts() {
+    local tmp lab
+    tmp="$(mktemp)"
+    sed '/^# BEGIN nodectl/,/^# END nodectl/d' "${HOSTS_FILE}" >"${tmp}"
+    lab="$(active_lab)"
+    if [[ -n "${lab}" ]]; then
+        { echo "# BEGIN nodectl (lab: ${lab})"; lab_hosts "${lab}"; echo "# END nodectl"; } >>"${tmp}"
+    fi
+    cat "${tmp}" >"${HOSTS_FILE}"   # keep the file's owner, mode and SELinux label
+    rm -f "${tmp}"
+}
+
+install_inventory() {
+    local src="${LABS_DIR}/$1/inventory.ini" lab
+    [[ -r "${src}" ]] || { echo "    (lab $1 has no inventory.ini)"; return 0; }
+    if [[ -f "${INVENTORY}" ]]; then
+        # Keep a copy if the student edited the inventory by hand.
+        local known=false
+        for lab in $(labs); do
+            cmp -s "${INVENTORY}" "${LABS_DIR}/${lab}/inventory.ini" && known=true
+        done
+        if [[ "${known}" == false ]]; then
+            cp -p "${INVENTORY}" "${INVENTORY}.bak"
+            echo "    Your edited inventory was saved as ${INVENTORY}.bak"
+        fi
+    fi
+    install -o "${LAB_USER}" -g "$(id -gn "${LAB_USER}")" -m 0644 "${src}" "${INVENTORY}"
+    echo "    Inventory installed: ${INVENTORY}"
+}
+
+wait_for_ssh() {
+    local ip name i
+    while read -r ip name; do
+        [[ -n "${ip}" ]] || continue
+        for ((i = 0; i < 30; i++)); do
+            timeout 1 bash -c "exec 3<>/dev/tcp/${ip}/22" 2>/dev/null && break
+            sleep 1
+        done
+        if ((i == 30)); then
+            echo "    WARNING: ${name} (${ip}) is not answering on SSH yet"
+        fi
+    done < <(lab_hosts "$1")
+}
+
+cmd_list() {
+    local lab active desc count
+    active="$(active_lab)"
+    [[ -n "$(labs)" ]] || die "no labs found in ${LABS_DIR}. Run: nodectl update"
+    printf '  %-16s %-6s %s\n' LAB NODES DESCRIPTION
+    for lab in $(labs); do
+        desc="$(sed -n 's/^#[[:space:]]*Description:[[:space:]]*//p' "${LABS_DIR}/${lab}/compose.yml" | head -n1)"
+        count="$(lab_hosts "${lab}" | wc -l)"
+        printf '%s %-16s %-6s %s\n' "$([[ "${lab}" == "${active}" ]] && echo '*' || echo ' ')" \
+            "${lab}" "${count}" "${desc}"
+    done
+}
+
+cmd_status() {
+    local lab found=false active
+    active="$(active_lab)"
+    for lab in $(labs); do
+        [[ -n "$(lab_containers "${lab}")" ]] || continue
+        found=true
+        echo "Lab: ${lab}$([[ "${lab}" == "${active}" ]] && echo ' (active)')"
+        printf '  %-12s %-10s %s\n' NODE STATE IP
+        # shellcheck disable=SC2046
+        podman inspect --format '{{.Name}} {{.State.Status}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+            $(lab_containers "${lab}") | sort | while read -r name state ip; do
+            printf '  %-12s %-10s %s\n' "${name}" "${state}" "${ip:--}"
+        done
+    done
+    [[ "${found}" == true ]] || echo "No lab nodes exist. Start some with: nodectl start <lab>   (see: nodectl list)"
+}
+
+cmd_start() {
+    local lab="${1:-}" other
+    require_lab "${lab}"
+    ensure_network
+    ensure_image
+    for other in $(labs); do
+        if [[ "${other}" != "${lab}" && -n "$(lab_containers "${other}")" ]]; then
+            info "Removing the nodes of lab '${other}' (only one lab runs at a time)"
+            compose "${other}" down
+        fi
+    done
+    info "Starting lab '${lab}'"
+    if [[ -n "$(lab_containers "${lab}")" ]]; then
+        # shellcheck disable=SC2046
+        run podman start $(lab_containers "${lab}")
+    else
+        compose "${lab}" up -d
+    fi
+    echo "${lab}" >"${STATE_DIR}/active"
+    echo "${lab}" >"${STATE_DIR}/autostart"
+    install_inventory "${lab}"
+    sync_hosts
+    info "Waiting for SSH on the nodes"
+    wait_for_ssh "${lab}"
+    cmd_status
+}
+
+cmd_stop() {
+    local lab
+    for lab in $(targets "${1:-}"); do
+        info "Stopping lab '${lab}'"
+        # shellcheck disable=SC2046
+        [[ -n "$(lab_containers "${lab}")" ]] && run podman stop $(lab_containers "${lab}")
+        [[ "${lab}" == "$(active_lab)" ]] && rm -f "${STATE_DIR}/autostart"
+    done
+    return 0
+}
+
+cmd_restart() {
+    local lab
+    for lab in $(targets "${1:-}"); do
+        [[ -n "$(lab_containers "${lab}")" ]] || { echo "Lab '${lab}' has no nodes; use: nodectl start ${lab}"; continue; }
+        info "Restarting lab '${lab}'"
+        # shellcheck disable=SC2046
+        run podman restart $(lab_containers "${lab}")
+        wait_for_ssh "${lab}"
+    done
+    return 0
+}
+
+cmd_destroy() {
+    local lab
+    for lab in $(targets "${1:-}"); do
+        info "Destroying the nodes of lab '${lab}'"
+        compose "${lab}" down
+        if [[ "${lab}" == "$(active_lab)" ]]; then
+            rm -f "${STATE_DIR}/active" "${STATE_DIR}/autostart"
+        fi
+    done
+    sync_hosts
+}
+
+cmd_reset() {
+    local lab="${1:-$(active_lab)}"
+    [[ -n "${lab}" ]] || die "no active lab. Usage: nodectl reset <lab>"
+    require_lab "${lab}"
+    cmd_destroy "${lab}"
+    cmd_start "${lab}"
+}
+
+require_node() {
+    [[ -n "${1:-}" ]] || die "missing node name. See: nodectl status"
+    local lab
+    for lab in $(labs); do
+        lab_containers "${lab}" | grep -qx "$1" && return 0
+    done
+    die "'$1' is not a lab node. See: nodectl status"
+}
+
+cmd_ssh() {
+    [[ -n "${1:-}" ]] || die "missing node name. Example: nodectl ssh node1"
+    exec ssh -i "${SSH_KEY}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR "${LAB_NODE_USER}@$1"
+}
+
+cmd_console() {
+    require_node "${1:-}"
+    exec podman exec -it "$1" /bin/bash
+}
+
+cmd_inventory() {
+    [[ -r "${INVENTORY}" ]] || die "no inventory yet. Start a lab first: nodectl start <lab>"
+    echo "# ${INVENTORY}  (active lab: $(active_lab))"
+    cat "${INVENTORY}"
+}
+
+cmd_build() {
+    [[ -r "${SSH_KEY}.pub" ]] || die "missing ${SSH_KEY}.pub; re-run the control node setup"
+    [[ -r "${NODES_DIR}/Containerfile" ]] || die "missing ${NODES_DIR}/Containerfile. Run: nodectl update"
+    install -m 0644 "${SSH_KEY}.pub" "${NODES_DIR}/authorized_keys"
+    info "Building the node image ${LAB_IMAGE} (this takes a few minutes)"
+    run podman build --pull=newer --tag "${LAB_IMAGE}" "${NODES_DIR}"
+    if [[ -n "$(active_lab)" && -n "$(lab_containers "$(active_lab)")" ]]; then
+        echo "    Existing nodes still use the old image. To recreate them: nodectl reset"
+    fi
+}
+
+cmd_update() {
+    local tmp
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '${tmp}'" EXIT
+    info "Downloading ${LAB_ARCHIVE_URL}"
+    curl -fsSL --connect-timeout 15 --max-time 120 "${LAB_ARCHIVE_URL}" |
+        tar -xz -C "${tmp}" --strip-components=1 --wildcards '*/managed-nodes' ||
+        die "download failed"
+    install -d -o "${LAB_USER}" -g "$(id -gn "${LAB_USER}")" -m 0700 "${LAB_DIR}" "${NODES_DIR}"
+    cp -r "${tmp}/managed-nodes/." "${NODES_DIR}/"
+    chown -R "${LAB_USER}:$(id -gn "${LAB_USER}")" "${NODES_DIR}"
+    # install(1) writes a new file, so replacing this running script is safe.
+    install -m 0755 "${NODES_DIR}/nodectl" "${BIN_DIR}/nodectl"
+    if [[ -d "${COMPLETION_DIR}" && -r "${NODES_DIR}/nodectl.bash-completion" ]]; then
+        install -m 0644 "${NODES_DIR}/nodectl.bash-completion" "${COMPLETION_DIR}/nodectl"
+    fi
+    info "Labs available:"
+    cmd_list
+}
+
+# Called at boot by nodectl.service: bring back the lab that was running.
+cmd_boot() {
+    local lab
+    lab="$(cat "${STATE_DIR}/autostart" 2>/dev/null || true)"
+    [[ -n "${lab}" ]] || exit 0
+    cmd_start "${lab}"
+}
+
+main() {
+    local cmd="${1:-help}"
+    shift || true
+
+    # Commands that do not need root.
+    case "${cmd}" in
+        help | -h | --help) usage; exit 0 ;;
+        ssh) cmd_ssh "$@" ;;
+        list) cmd_list; exit 0 ;;
+        inventory) cmd_inventory; exit 0 ;;
+        __labs) labs; exit 0 ;;                       # used by bash completion
+        __nodes) lab_hosts "$(active_lab)" | awk '{print $2}'; exit 0 ;;
+    esac
+
+    if [[ ${EUID} -ne 0 ]]; then
+        exec sudo --preserve-env=NODECTL_CONF "$0" "${cmd}" "$@"
+    fi
+    command -v podman-compose >/dev/null || die "podman-compose is not installed"
+    mkdir -p "${STATE_DIR}"
+    echo "=== $(date '+%F %T') nodectl ${cmd} $*" >>"${LOG}"
+
+    case "${cmd}" in
+        status) cmd_status ;;
+        start) cmd_start "$@" ;;
+        stop) cmd_stop "$@" ;;
+        restart) cmd_restart "$@" ;;
+        reset) cmd_reset "$@" ;;
+        destroy | down) cmd_destroy "$@" ;;
+        console) cmd_console "$@" ;;
+        build) cmd_build ;;
+        update) cmd_update ;;
+        boot) cmd_boot ;;
+        *) echo "nodectl: unknown command '${cmd}'" >&2; usage >&2; exit 1 ;;
+    esac
+}
+
+main "$@"

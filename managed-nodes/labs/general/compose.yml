@@ -1,0 +1,54 @@
+# Description: Four identical Fedora managed nodes (node1-node4)
+#
+# Each lab directory holds a compose.yml (the containers) and an inventory.ini
+# (what students point Ansible at). Keep the two in sync: the inventory's
+# ansible_host values must match the ipv4_address values below.
+# nodectl starts it with: podman-compose -p general -f compose.yml up -d
+
+x-podman:
+  in_pod: false   # every node needs its own IP address, so no shared pod
+
+services:
+  node1:
+    image: localhost/lab-node:latest
+    container_name: node1
+    hostname: node1
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.11
+
+  node2:
+    image: localhost/lab-node:latest
+    container_name: node2
+    hostname: node2
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.12
+
+  node3:
+    image: localhost/lab-node:latest
+    container_name: node3
+    hostname: node3
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.13
+
+  node4:
+    image: localhost/lab-node:latest
+    container_name: node4
+    hostname: node4
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.14
+
+networks:
+  labnet:
+    external: true   # created by nodectl (10.8.0.0/24)

@@ -1,0 +1,16 @@
+# bash completion for nodectl (installed to /etc/bash_completion.d/nodectl)
+_nodectl() {
+    local cur="${COMP_WORDS[COMP_CWORD]}"
+    local cmds="list status start stop restart reset destroy ssh console inventory build update help"
+    if ((COMP_CWORD == 1)); then
+        mapfile -t COMPREPLY < <(compgen -W "${cmds}" -- "${cur}")
+        return
+    fi
+    ((COMP_CWORD == 2)) || return
+    case "${COMP_WORDS[1]}" in
+        start | reset) mapfile -t COMPREPLY < <(compgen -W "$(nodectl __labs 2>/dev/null)" -- "${cur}") ;;
+        stop | restart | destroy) mapfile -t COMPREPLY < <(compgen -W "all $(nodectl __labs 2>/dev/null)" -- "${cur}") ;;
+        ssh | console) mapfile -t COMPREPLY < <(compgen -W "$(nodectl __nodes 2>/dev/null)" -- "${cur}") ;;
+    esac
+}
+complete -F _nodectl nodectl
