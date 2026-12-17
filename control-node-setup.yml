@@ -437,13 +437,13 @@
         - name: Copy lab README files to the student's home directory
           ansible.builtin.copy:
             src: "{{ lab_workspace }}/managed-nodes/labs/lab{{ item }}/README.adoc"
-            dest: "{{ lab_home }}/labs/lab{{ item }.adoc"
+            dest: "{{ lab_home }}/labs/lab{{ item }}.adoc"
             remote_src: true
             force: true
             owner: "{{ lab_user }}"
             group: "{{ lab_user }}"
             mode: "0644"
-          loop: "{{ range(1, 24) }}"
+          loop: "{{ range(1, 24) | list }}"
 
         - name: Install the student's Ansible configuration (keeps local edits)
           ansible.builtin.copy:
