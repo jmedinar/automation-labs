@@ -17,6 +17,19 @@
     lab_default: general              # lab started at the end of the setup
     lab_network_subnet: 10.8.0.0/24
     lab_network_gateway: 10.8.0.1
+    # Base images of the managed nodes, pulled as root (nodectl runs rootful Podman).
+    # Keep in sync with the FROM lines in managed-nodes/images/<os>/Containerfile.
+    lab_base_images:
+      - registry.fedoraproject.org/fedora:latest
+      - quay.io/centos/centos:stream10
+      - docker.io/library/ubuntu:24.04
+      - registry.opensuse.org/opensuse/leap:16.0
+    # One node image per distribution: managed-nodes/images/<os> -> localhost/lab-node-<os>
+    lab_node_images:
+      - fedora
+      - centos
+      - ubuntu
+      - opensuse
     control_packages:
       - gcc
       - make
@@ -59,9 +72,11 @@
       - ansible-core
       - ansible-lint
       - python3-pip
+      - python3-passlib     # password_hash filter (Lab 17)
     pipx_modules:
       - ansible-navigator
       - ansible-builder
+      - ansible-lint
     ansible_collections:
       - ansible.posix
       - community.general
@@ -221,7 +236,8 @@
               {
                 "security.workspace.trust.enabled": false,
                 "files.exclude": { "**/.*": true },
-                "workbench.colorTheme": "Default Dark+"
+                "workbench.colorTheme": "Default Dark+",
+                "ansible.validation.enabled": true
               }
 
     - name: Cockpit
@@ -363,7 +379,9 @@
             mode: "0600"
             marker: "# {mark} automation-lab nodes"
             block: |
-              Host node* 10.8.0.*
+              # Node names of the labs (nodectl writes them to /etc/hosts). lab2's
+              # server1 is left out on purpose: that lab teaches the SSH setup.
+              Host node* 10.8.0.* fedora centos ubuntu opensuse dev-* qa-* stage-* prod-*
                 User student
                 IdentityFile ~/.ssh/id_ansible_ed25519
                 StrictHostKeyChecking no
@@ -372,6 +390,17 @@
 
     - name: Managed nodes (containers controlled by nodectl)
       block:
+
+        - name: Raise the inotify limits (every node runs systemd; lab3 runs 13 nodes)
+          ansible.posix.sysctl:
+            name: "{{ item.name }}"
+            value: "{{ item.value }}"
+            sysctl_file: /etc/sysctl.d/90-automation-lab.conf
+            state: present
+            reload: true
+          loop:
+            - { name: fs.inotify.max_user_instances, value: "8192" }
+            - { name: fs.inotify.max_user_watches, value: "1048576" }
 
         - name: Install nodectl
           ansible.builtin.get_url:
@@ -431,16 +460,39 @@
             enabled: true
             daemon_reload: true
 
-        - name: Check for the node image
-          ansible.builtin.command: podman image exists localhost/lab-node:latest
+        - name: Check for the base images of the managed nodes
+          ansible.builtin.command: podman image exists {{ item }}
+          loop: "{{ lab_base_images }}"
+          register: lab_base_image
+          changed_when: false
+          failed_when: false
+
+        - name: Pull the missing base images as root
+          ansible.builtin.command: podman pull --quiet {{ item.item }}
+          loop: "{{ lab_base_image.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+          when: item.rc != 0
+          register: lab_pull
+          retries: 3
+          delay: 10
+          until: lab_pull is succeeded
+          changed_when: true
+
+        - name: Check for the node images
+          ansible.builtin.command: podman image exists localhost/lab-node-{{ item }}:latest
+          loop: "{{ lab_node_images }}"
           register: lab_image
           changed_when: false
           failed_when: false
 
-        - name: Build the node image
-          ansible.builtin.command: /usr/local/bin/nodectl build
-          when: lab_image.rc != 0
-          changed_when: true
+        - name: Build the missing node images (one per distribution)
+          ansible.builtin.command: /usr/local/bin/nodectl build {{ item.item }}
+          loop: "{{ lab_image.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+          when: item.rc != 0
+          changed_when: "true"
 
         - name: Start the default lab
           ansible.builtin.command: /usr/local/bin/nodectl start {{ lab_default }}
@@ -452,4 +504,5 @@
           - "Control node ready for {{ lab_user }}."
           - "After the reboot open http://localhost:8080 (code-server) and http://localhost:9090 (Cockpit)."
           - "Managed nodes: run 'nodectl status' (lab '{{ lab_default }}' starts automatically). Help: nodectl help"
+          - "Labs: nodectl list (labs with nodes), nodectl readme <lab> (the exercises)"
 ...

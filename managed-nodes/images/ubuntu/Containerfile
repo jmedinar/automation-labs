@@ -1,0 +1,70 @@
+# Managed-node image for the Ansible lab: Ubuntu LTS.
+#
+# Built on the control node by `nodectl build ubuntu` as localhost/lab-node-ubuntu.
+# The build context is ~/.lab/managed-nodes, which must contain `authorized_keys`
+# (nodectl copies the student's ~/.ssh/id_ansible_ed25519.pub there first).
+# See images/fedora/Containerfile for the reasoning behind each step.
+ARG UBUNTU_VERSION=24.04
+FROM docker.io/library/ubuntu:${UBUNTU_VERSION}
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends systemd systemd-sysv dbus \
+        openssh-server python3 python3-apt sudo iproute2 iputils-ping procps \
+        hostname less vim-tiny ca-certificates && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -c "Ansible automation account" -s /bin/bash student && \
+    echo 'student:student' | chpasswd && \
+    echo 'student ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/student && \
+    chmod 0440 /etc/sudoers.d/student && \
+    install -d -m 0700 -o student -g student /home/student/.ssh
+
+COPY authorized_keys /home/student/.ssh/authorized_keys
+RUN chown student:student /home/student/.ssh/authorized_keys && \
+    chmod 0600 /home/student/.ssh/authorized_keys
+
+RUN echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/10-lab.conf
+
+# A container cannot set the audit login UID; without this change sshd closes every session.
+RUN sed -i 's/^\(session\s\+\)required\(\s\+pam_loginuid.so\)/\1optional\2/' /etc/pam.d/sshd
+
+# The package generated host keys at build time; every node would share them.
+# Remove them and create new ones at first boot instead, before sshd checks its config.
+RUN rm -f /etc/ssh/ssh_host_* && \
+    mkdir -p /etc/systemd/system/ssh.service.d && \
+    printf '[Service]\nExecStartPre=\nExecStartPre=/usr/bin/ssh-keygen -A\nExecStartPre=/usr/sbin/sshd -t\n' \
+        > /etc/systemd/system/ssh.service.d/10-lab.conf
+
+# Run sshd as a normal service (Ubuntu defaults to socket activation).
+RUN systemctl disable ssh.socket 2>/dev/null || true; \
+    systemctl enable ssh.service && \
+    systemctl mask systemd-logind.service getty.target console-getty.service \
+        systemd-udevd.service systemd-resolved.service systemd-firstboot.service
+
+# Labs that teach SSH key setup start a node with LAB_SSH_KEY=absent (compose
+# "environment:"). This unit then removes the baked-in key before sshd starts.
+COPY --chmod=0755 <<'EOF' /usr/local/sbin/lab-node-options
+#!/bin/sh
+# Apply lab options passed as container environment variables.
+if tr '\000' '\n' </proc/1/environ | grep -qx 'LAB_SSH_KEY=absent'; then
+    rm -f /home/student/.ssh/authorized_keys
+fi
+EOF
+COPY <<'EOF' /etc/systemd/system/lab-node-options.service
+[Unit]
+Description=Apply lab options from the container environment
+Before=sshd.service ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lab-node-options
+
+[Install]
+WantedBy=multi-user.target
+EOF
+RUN systemctl enable lab-node-options.service
+
+EXPOSE 22
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

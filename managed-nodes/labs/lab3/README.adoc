@@ -1,0 +1,457 @@
+= Lab 3: Ansible Inventories
+:toc:
+:icons: font
+
+This lab starts 13 servers from four Linux distributions, spread over four environments and three application tiers, with *no inventory*. You write it: hosts, groups, parent groups, ranges, variables, `group_vars/` and `host_vars/`, a YAML version, and computed groups. At the end, you add a monitoring server that is not in any inventory at runtime and work on it.
+
+*Book:* Chapter 5. Inventories (5.1-5.5, 5.7), Chapter 3.9 +
+*Environment:* lab3 (13 nodes: Fedora, Ubuntu, openSUSE, CentOS Stream; no inventory provided) +
+*Time:* about 60 minutes
+
+== Goals
+
+* Write a static INI inventory with groups, parent groups, and ranges.
+* Group the same hosts in several ways: by environment, tier, and distribution.
+* Set host and group variables in the inventory and in `host_vars/` and `group_vars/`.
+* Inspect what Ansible loaded with `ansible-inventory`.
+* Write the same inventory in YAML, and merge several inventory sources.
+* Add hosts at runtime with `ansible.builtin.add_host`, and compute groups with the `constructed` plugin.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start lab3
+nodectl status
+mkdir -p ~/lab3 && cd ~/lab3
+cat ~/.lab/inventory.ini
+----
+
+The default inventory is only a placeholder this time. Writing the real one is the lab. These are the servers. nodectl added their names to `/etc/hosts`, so `ping dev-frontend` and `ssh dev-frontend` work:
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Inventory hostname | Address | Environment | Tier | Distribution
+| dev-frontend | 10.8.0.41 | development | frontend | ?
+| dev-backend | 10.8.0.42 | development | backend | ?
+| dev-database | 10.8.0.43 | development | database | ?
+| qa-frontend | 10.8.0.44 | qa | frontend | ?
+| qa-backend | 10.8.0.45 | qa | backend | ?
+| qa-database | 10.8.0.46 | qa | database | ?
+| stage-frontend | 10.8.0.47 | staging | frontend | ?
+| stage-backend | 10.8.0.48 | staging | backend | ?
+| stage-database | 10.8.0.49 | staging | database | ?
+| prod-frontend | 10.8.0.50 | production | frontend | ?
+| prod-backend | 10.8.0.51 | production | backend | ?
+| prod-database | 10.8.0.52 | production | database | ?
+| prod-monitor | 10.8.0.53 | production | monitoring | ?
+|===
+
+NOTE: Leave `prod-monitor` out of every inventory you write. Exercise 8 adds it at runtime.
+
+== Exercise 1: Discover the servers with a host list
+
+An inventory source can be a comma-separated list of hosts. It must contain a comma, even for a single host (book 5.1). Use one to find out which distribution each server runs, and fill in the last column of the table:
+
+[source,shell]
+----
+ansible all -i 'dev-frontend,dev-backend,dev-database,' -u student \
+  -m ansible.builtin.setup -a 'filter=ansible_distribution'
+----
+
+[source,text]
+----
+dev-frontend | SUCCESS => {
+    "ansible_facts": {
+        "ansible_distribution": "Ubuntu"
+    },
+...
+----
+
+Repeat for the qa, stage, and prod servers (still without `prod-monitor`). Typing long host lists every time is exactly why inventory files exist.
+
+== Exercise 2: The first inventory file
+
+Start with every host ungrouped, and a single connection variable for all of them:
+
+.inventory.ini
+[source,ini]
+----
+dev-frontend
+dev-backend
+dev-database
+qa-frontend
+qa-backend
+qa-database
+stage-frontend
+stage-backend
+stage-database
+prod-frontend
+prod-backend
+prod-database
+
+[all:vars]
+ansible_user=student
+----
+
+[source,shell]
+----
+ansible-inventory -i inventory.ini --graph
+ansible all -i inventory.ini -m ansible.builtin.ping
+----
+
+[source,text]
+----
+@all:
+  |--@ungrouped:
+  |  |--dev-frontend
+  |  |--dev-backend
+...
+----
+
+.Check your work
+Ansible creates `all` and `ungrouped` for you, so never write `[all]` or `[ungrouped]` yourself. `[all:vars]` is allowed, because it sets variables for a group that already exists (book 5.2, 5.4).
+
+== Exercise 3: Group by environment and by tier
+
+A host can belong to many groups. Add these groups to the end of `inventory.ini` and keep the host list at the top. The hosts then also stay in `ungrouped` until they are named in a group, so watch `ungrouped` shrink:
+
+[source,ini]
+----
+[development]
+dev-frontend
+dev-backend
+dev-database
+
+[qa]
+qa-frontend
+qa-backend
+qa-database
+
+[staging]
+stage-frontend
+stage-backend
+stage-database
+
+[production]
+prod-frontend
+prod-backend
+prod-database
+
+[frontend]
+dev-frontend
+qa-frontend
+stage-frontend
+prod-frontend
+----
+
+Now add the `[backend]` and `[database]` groups yourself.
+
+[source,shell]
+----
+ansible-inventory -i inventory.ini --graph
+ansible production -i inventory.ini -m ansible.builtin.ping
+ansible database -i inventory.ini -m ansible.builtin.command -a hostname
+----
+
+.Check your work
+`ungrouped` disappears from the graph when every host is in at least one group. `ansible database ...` answers from exactly four hosts.
+
+== Exercise 4: Group by distribution, and parent groups
+
+Use the distributions you found in Exercise 1 to add `[fedora]`, `[ubuntu]`, `[opensuse]`, and `[centos]` groups. Then build parent groups. A parent group lists *groups*, not hosts (book 5.4):
+
+[source,ini]
+----
+[redhat:children]
+fedora
+centos
+
+[debian:children]
+ubuntu
+
+[suse:children]
+opensuse
+
+[nonprod:children]
+development
+qa
+staging
+
+[app:children]
+frontend
+backend
+----
+
+[source,shell]
+----
+ansible-inventory -i inventory.ini --graph redhat
+ansible-inventory -i inventory.ini --graph nonprod
+ansible redhat -i inventory.ini -m ansible.builtin.command -a 'cat /etc/redhat-release'
+ansible debian -i inventory.ini -m ansible.builtin.command -a 'grep PRETTY_NAME /etc/os-release'
+----
+
+.Check your work
+* `redhat` has six hosts and `nonprod` has nine.
+* Which hosts are in `app` *and* `production`? Check with `ansible 'app:&production' -i inventory.ini --list-hosts` (patterns are covered in Lab 8).
+
+== Exercise 5: Ranges
+
+Ranges expand names that differ only by a number. Try them in a scratch file of fake hosts. `--list-hosts` and `ansible-inventory` never connect to anything:
+
+.ranges.ini
+[source,ini]
+----
+[web]
+web[1:3].example.com
+
+[db]
+db[01:02].example.com
+
+[odd]
+app[1:8:2].example.com
+
+[datacenter:children]
+web
+db
+----
+
+[source,shell]
+----
+ansible-inventory -i ranges.ini --graph
+ansible all -i ranges.ini --list-hosts
+----
+
+.Question
+How many hosts does `odd` have? Why does `db01` keep its leading zero?
+
+== Exercise 6: Variables, from the inventory file to directories
+
+Variables written on a host line apply to that host only. A `[group:vars]` section applies to every host in the group (book 5.2). Edit `inventory.ini`: give each host its address, and set group variables for the environments. For example:
+
+[source,ini]
+----
+[production]
+prod-frontend ansible_host=10.8.0.50 app_port=443
+prod-backend ansible_host=10.8.0.51 app_port=8443
+prod-database ansible_host=10.8.0.52 db_port=5432
+
+[production:vars]
+env_banner=PRODUCTION - changes need approval
+backup_enabled=true
+----
+
+Add `ansible_host` to every host, and an `env_banner` to every environment group. Then read the variables back:
+
+[source,shell]
+----
+ansible-inventory -i inventory.ini --host prod-frontend
+ansible production -i inventory.ini -m ansible.builtin.debug -a 'var=env_banner'
+ansible all -i inventory.ini -m ansible.builtin.debug -a 'msg="{{ inventory_hostname }} -> {{ ansible_host }}"'
+----
+
+When an inventory becomes mostly variables, move them into YAML files next to the inventory. The file name is the group or host name (book 5.2.1). Move the production variables out of the INI file:
+
+[source,shell]
+----
+mkdir -p group_vars host_vars
+----
+
+.group_vars/production.yml
+[source,yaml]
+----
+---
+env_banner: PRODUCTION - changes need approval
+backup_enabled: true
+maintenance_window: "Sunday 02:00-04:00"
+----
+
+.group_vars/all.yml
+[source,yaml]
+----
+---
+ansible_user: student
+company: Example Corp
+----
+
+.host_vars/prod-database.yml
+[source,yaml]
+----
+---
+db_port: 5432
+backup_enabled: false
+----
+
+Delete `[production:vars]` and `[all:vars]` from `inventory.ini`. Then check that nothing changed for Ansible:
+
+[source,shell]
+----
+ansible-inventory -i inventory.ini --host prod-database
+ansible-inventory -i inventory.ini --list --yaml | less
+ansible all -i inventory.ini -m ansible.builtin.ping
+----
+
+.Check your work
+* `prod-database` shows `backup_enabled: false`, while the other production hosts show `true`. A host variable beats a group variable.
+* `--list` shows the variables of every host merged from the INI file and the two directories.
+
+== Exercise 7: The same inventory in YAML, and several sources
+
+YAML is the other static format. Groups nest under `children`, hosts under `hosts`, and variables under `vars`. Write the development servers in YAML:
+
+.inventory-dev.yml
+[source,yaml]
+----
+---
+development:
+  hosts:
+    dev-frontend:
+      ansible_host: 10.8.0.41
+    dev-backend:
+      ansible_host: 10.8.0.42
+    dev-database:
+      ansible_host: 10.8.0.43
+  vars:
+    ansible_user: student
+    env_banner: DEVELOPMENT - break things here
+----
+
+[source,shell]
+----
+ansible-inventory -i inventory-dev.yml --graph
+ansible development -i inventory-dev.yml -m ansible.builtin.ping
+----
+
+Ansible can merge several sources: repeat `-i`, or point at a directory, which is loaded in file-name order (book 5.1.2). Build a directory inventory:
+
+[source,shell]
+----
+mkdir -p inventory
+cp inventory.ini inventory/01-static.ini
+cp -r group_vars host_vars inventory/
+ansible-inventory -i inventory --graph
+ansible-inventory -i inventory.ini -i inventory-dev.yml --host dev-frontend
+----
+
+.Question
+In the last command, both sources define `dev-frontend`. Which `env_banner` wins, and what happens when you swap the two `-i` options?
+
+== Exercise 8: Add the monitoring server at runtime
+
+`prod-monitor` is in none of your inventories. Ansible reads the inventory once, at the start of the run. `ansible.builtin.add_host` adds a host to the *in-memory* inventory, so later plays in the same run can target it (book 5.5.5). Create the playbook:
+
+.monitoring.yml
+[source,yaml]
+----
+---
+- name: Register the monitoring server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Add prod-monitor to the in-memory inventory
+      ansible.builtin.add_host:
+        name: prod-monitor
+        groups:
+          - production
+          - monitoring
+        ansible_host: 10.8.0.53
+        ansible_user: student
+        monitored_groups: "{{ groups['production'] | join(',') }}"
+
+- name: Configure the monitoring server
+  hosts: monitoring
+  gather_facts: true
+  tasks:
+    - name: Create the monitoring targets file
+      ansible.builtin.copy:
+        dest: /home/student/monitoring-targets.txt
+        mode: "0644"
+        content: |
+          Monitoring server: {{ inventory_hostname }} ({{ ansible_facts['distribution'] }})
+          Watching: {{ monitored_groups }}
+
+    - name: Show the groups this host belongs to
+      ansible.builtin.debug:
+        var: group_names
+----
+
+[source,shell]
+----
+ansible-playbook -i inventory.ini monitoring.yml
+ssh prod-monitor cat monitoring-targets.txt
+ansible-inventory -i inventory.ini --graph monitoring
+----
+
+[source,text]
+----
+TASK [Show the groups this host belongs to] ************************************
+ok: [prod-monitor] => {
+    "group_names": [
+        "monitoring",
+        "production"
+    ]
+}
+...
+Monitoring server: prod-monitor (CentOS)
+Watching: prod-frontend,prod-backend,prod-database
+----
+
+.Check your work
+* Run the playbook again. The copy task reports `ok`, because the file already matches.
+* `ansible-inventory --graph monitoring` fails with `Pattern must be valid group name when using --graph`. `add_host` changed only the memory of that one run, and never wrote the inventory file.
+
+== Exercise 9: Computed groups with the constructed plugin
+
+Your host names already encode the environment and the tier. The `ansible.builtin.constructed` plugin adds groups and variables from Jinja2 expressions on top of the hosts that another source loaded (book 5.5.7.2). Add it to the directory inventory. The `02-` prefix makes it load after the static file:
+
+.inventory/02-constructed.yml
+[source,yaml]
+----
+---
+plugin: ansible.builtin.constructed
+strict: false
+groups:
+  web_tier: inventory_hostname is search('frontend')
+  data_tier: inventory_hostname is search('database')
+  protected: "'production' in group_names or 'staging' in group_names"
+keyed_groups:
+  - prefix: env
+    key: inventory_hostname.split('-')[0]
+compose:
+  short_name: inventory_hostname | replace('-', '')
+----
+
+[source,shell]
+----
+ansible-inventory -i inventory --graph
+ansible-inventory -i inventory --host qa-database | grep short_name
+ansible 'protected:&data_tier' -i inventory -m ansible.builtin.ping
+----
+
+.Check your work
+The graph now has `web_tier`, `data_tier`, `protected`, and `env_dev`, `env_qa`, `env_stage`, `env_prod`. You did not type any of them.
+
+== Challenge
+
+. Add a `[webservers]` group whose members are the frontend hosts of every environment *except* development, without listing any host twice. Hint: `[group:children]` cannot exclude, so think about which groups to create.
+. Write the complete inventory in YAML (`inventory.yml`) and prove that `ansible-inventory --list` prints the same hosts and variables as the INI version.
+. Use the `ansible.builtin.generator` plugin (book 5.5.7.1) to generate fake hosts for 2 sites × 3 tiers and look at the graph.
+. Extend `monitoring.yml` so the second play also writes the address of every production host into `monitoring-targets.txt`. Hint: `hostvars[host]['ansible_host']`.
+
+== Clean up
+
+Keep `~/lab3`: Lab 8 (targeting) can reuse this inventory. Remove the nodes:
+
+[source,shell]
+----
+nodectl destroy lab3
+----
+
+== What you practiced
+
+* Host lists, INI and YAML inventories, and inventory directories.
+* Groups, parent groups (`:children`), ranges, `all`, and `ungrouped`.
+* Host and group variables, in the inventory and in `host_vars/` and `group_vars/`.
+* `ansible-inventory --graph`, `--host`, and `--list`.
+* Adding hosts at runtime with `add_host`, and computing groups with `constructed`.

@@ -1,0 +1,147 @@
+# Description: Inventories: 13 mixed-distribution nodes, you write the inventory
+#
+# Each lab directory holds a compose.yml (the containers) and usually an
+# inventory.ini (what students point Ansible at). nodectl reads the node names
+# and addresses for /etc/hosts from container_name and ipv4_address below, so
+# keep the inventory's ansible_host values equal to the ipv4_address values.
+# nodectl starts it with: podman-compose -p lab3 -f compose.yml up -d
+#
+# No inventory.ini on purpose: writing it is the exercise (nodectl installs a placeholder).
+
+x-podman:
+  in_pod: false   # every node needs its own IP address, so no shared pod
+
+services:
+  dev-frontend:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: dev-frontend
+    hostname: dev-frontend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.41
+
+  dev-backend:
+    image: localhost/lab-node-fedora:latest
+    container_name: dev-backend
+    hostname: dev-backend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.42
+
+  dev-database:
+    image: localhost/lab-node-centos:latest
+    container_name: dev-database
+    hostname: dev-database
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.43
+
+  qa-frontend:
+    image: localhost/lab-node-fedora:latest
+    container_name: qa-frontend
+    hostname: qa-frontend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.44
+
+  qa-backend:
+    image: localhost/lab-node-opensuse:latest
+    container_name: qa-backend
+    hostname: qa-backend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.45
+
+  qa-database:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: qa-database
+    hostname: qa-database
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.46
+
+  stage-frontend:
+    image: localhost/lab-node-opensuse:latest
+    container_name: stage-frontend
+    hostname: stage-frontend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.47
+
+  stage-backend:
+    image: localhost/lab-node-centos:latest
+    container_name: stage-backend
+    hostname: stage-backend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.48
+
+  stage-database:
+    image: localhost/lab-node-fedora:latest
+    container_name: stage-database
+    hostname: stage-database
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.49
+
+  prod-frontend:
+    image: localhost/lab-node-centos:latest
+    container_name: prod-frontend
+    hostname: prod-frontend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.50
+
+  prod-backend:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: prod-backend
+    hostname: prod-backend
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.51
+
+  prod-database:
+    image: localhost/lab-node-opensuse:latest
+    container_name: prod-database
+    hostname: prod-database
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.52
+
+  prod-monitor:
+    image: localhost/lab-node-centos:latest
+    container_name: prod-monitor
+    hostname: prod-monitor
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.53
+
+networks:
+  labnet:
+    external: true   # created by nodectl (10.8.0.0/24)

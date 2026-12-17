@@ -1,0 +1,230 @@
+= Lab 6: Ad-Hoc Commands
+:toc:
+:icons: font
+
+An ad hoc command runs one module against a host pattern without writing a playbook. It is the
+fastest way to check the nodes, gather a quick answer, or make a one-off change. In this lab you
+run the most common modules from the command line and watch idempotence at work.
+
+*Book:* Chapter 4. First Playbook and Ad-Hoc Commands (4.2) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 40 minutes
+
+== Goals
+
+* Write ad hoc commands as `ansible <pattern> -m <module> -a '<arguments>'`.
+* Use the default `command` module, `ping`, `shell` and `raw`, and know when each one applies.
+* Pass module arguments as `key=value` pairs and as JSON.
+* Use `-b` for privilege escalation and `-C` for check mode.
+* Manage files, packages, services and users from the command line.
+* Run the same change twice and read `CHANGED` versus `SUCCESS`.
+
+== Before you start
+
+This lab uses the nodes of the `general` lab. It has no nodes of its own.
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab6 && cd ~/lab6
+ansible managed -m ansible.builtin.ping
+----
+
+The general form of every command in this lab is:
+
+[source,text]
+----
+ansible <host_pattern> -m <module_name> [-a '<module_args>'] [-b] [-K] [-C]
+----
+
+== Exercise 1: The default module and ping
+
+Without `-m`, Ansible uses `ansible.builtin.command`. The two commands below are equivalent
+(book 4.2.1).
+
+[source,shell]
+----
+ansible managed -a "hostname"
+ansible managed -m ansible.builtin.command -a "hostname"
+----
+
+`ping` checks the SSH login and a usable Python on the node. It is not an ICMP ping (book 4.2.2).
+
+[source,shell]
+----
+ansible managed -m ansible.builtin.ping
+ansible-doc ansible.builtin.ping
+----
+
+[source,text]
+----
+node1 | SUCCESS => {
+    "ansible_facts": {
+        "discovered_interpreter_python": "/usr/bin/python3"
+    },
+    "changed": false,
+    "ping": "pong"
+}
+----
+
+.Question
+Why does `hostname` report `CHANGED` while `ping` reports `SUCCESS`?
+
+== Exercise 2: command, shell and raw
+
+`command` runs a program directly, without `/bin/sh`: no shell builtins, pipes or redirection.
+`shell` runs through `/bin/sh` when you need those features (book 4.2.5).
+
+[source,shell]
+----
+ansible node1 -m ansible.builtin.command -a "set"
+ansible node1 -m ansible.builtin.shell -a "set | head -3"
+ansible node1 -m ansible.builtin.command -a "cat /etc/passwd | wc -l"
+ansible node1 -m ansible.builtin.shell -a "cat /etc/passwd | wc -l > /tmp/count.txt; cat /tmp/count.txt"
+----
+
+[source,text]
+----
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'set'
+node1 | CHANGED | rc=0 >>
+BASH=/bin/sh
+...
+----
+
+The third command fails because `command` passes `|`, `wc` and `-l` to `cat` as file names.
+
+`raw` sends the command over SSH without Python on the node. It exists for bootstrapping hosts
+that have no Python yet, and for network devices (book 4.2.6).
+
+[source,shell]
+----
+ansible node1 -m ansible.builtin.raw -a "uname -r"
+----
+
+TIP: Prefer `command` over `shell`, and a real module over both. Modules know the desired state;
+commands do not.
+
+== Exercise 3: Module arguments and privilege escalation
+
+Pass options with `-a` as `key=value` pairs (book 4.2.3). Creating a user changes `/etc/passwd`, so
+it needs root. First try without `-b`:
+
+[source,shell]
+----
+ansible managed -m ansible.builtin.user -a "name=newbie uid=4000 state=present"
+----
+
+[source,text]
+----
+node1 | FAILED! => {
+    "msg": "useradd: Permission denied.\nuseradd: cannot lock /etc/passwd; try again later.\n",
+----
+
+Now preview the change with check mode (`-C`), then apply it with `-b` (book 4.2.4). The lab
+nodes have passwordless sudo, so `-K` (ask for the sudo password) is not needed here.
+
+[source,shell]
+----
+ansible managed -b -C -m ansible.builtin.user -a "name=newbie uid=4000 state=present"
+ansible managed -b -m ansible.builtin.user -a "name=newbie uid=4000 state=present"
+ansible managed -a "id newbie"
+----
+
+Arguments can also be written as JSON, which is handy when values contain spaces:
+
+[source,shell]
+----
+ansible managed -b -m ansible.builtin.user -a '{"name": "newbie", "uid": 4000, "comment": "New Bie"}'
+----
+
+NOTE: The book also shows `--args '@user_options.yml'` to read the arguments from a file.
+ansible-core 2.20 rejects that form with `does not support raw params`; check `ansible --help`
+for the forms your version accepts (`key=value` or a JSON string).
+
+== Exercise 4: Idempotence from the command line
+
+Run the same user command again and compare the result:
+
+[source,shell]
+----
+ansible managed -b -m ansible.builtin.user -a "name=newbie uid=4000 state=present"
+----
+
+[source,text]
+----
+node1 | SUCCESS => {
+    "changed": false,
+    ...
+----
+
+The first run reported `CHANGED` (yellow); this one reports `SUCCESS` (green) with
+`"changed": false`. The module checked the node, found the user already there, and did nothing.
+
+== Exercise 5: Files, packages and services
+
+Write a file with `copy` and the `content` option, and create a directory with `file`.
+
+[source,shell]
+----
+ansible node1 -b -m ansible.builtin.copy -a 'content="Managed by Ansible\n" dest=/etc/motd mode=0644'
+ansible node1 -a "cat /etc/motd"
+ansible node1 -b -C -m ansible.builtin.file -a "path=/opt/lab6 state=directory mode=0755"
+ansible node1 -b -m ansible.builtin.file -a "path=/opt/lab6 state=directory mode=0755"
+ansible node1 -a "ls -ld /opt/lab6"
+----
+
+Install a package with `dnf`, or with the generic `package` module that picks the right package
+manager for the node. Then make sure a service is running and enabled.
+
+[source,shell]
+----
+ansible node2 -b -m ansible.builtin.dnf -a "name=tree state=present"
+ansible node2 -b -m ansible.builtin.package -a "name=tree state=present"
+ansible node2 -a "tree -L 1 /etc/ssh"
+ansible node2 -b -m ansible.builtin.service -a "name=sshd state=started enabled=true"
+----
+
+.Check your work
+* The second package command reports `SUCCESS`, not `CHANGED`. Why?
+* `ansible-doc -s ansible.builtin.service`: which values does `state` accept?
+
+== Exercise 6: Undo your changes
+
+Desired state works in both directions. `state=absent` removes what you added.
+
+[source,shell]
+----
+ansible managed -b -m ansible.builtin.user -a "name=newbie state=absent remove=true"
+ansible node1 -b -m ansible.builtin.file -a "path=/opt/lab6 state=absent"
+ansible node1 -b -m ansible.builtin.copy -a 'content="" dest=/etc/motd'
+ansible node2 -b -m ansible.builtin.dnf -a "name=tree state=absent"
+----
+
+NOTE: The book uses the `-o` (`--one-line`) flag to print one line per host. It is deprecated in
+ansible-core 2.20 and scheduled for removal in 2.23, so this course does not rely on it.
+
+== Challenge
+
+. Use one ad hoc command to show the free disk space of `/` on all nodes.
+. Create the group `developers` on node3 and node4 only, then remove it.
+. Copy a file from the control node (for example `/etc/hostname`) to `/tmp/control-hostname` on every node. Which `copy` option replaces `content`?
+. Find a module in `ansible-doc -l` that reboots a host. Do not run it; read its `EXAMPLES`.
+
+== Clean up
+
+Exercise 6 removed everything. If something is left over, start with clean nodes:
+
+[source,shell]
+----
+nodectl reset
+----
+
+== What you practiced
+
+* The ad hoc syntax: pattern, `-m`, `-a`, `-b`, `-C`
+* The `command`, `shell`, `raw` and `ping` modules
+* `key=value` and JSON module arguments
+* The `user`, `copy`, `file`, `dnf`, `package` and `service` modules
+* Idempotence: `CHANGED` on the first run, `SUCCESS` on the second
+* `state=absent` to undo a change

@@ -1,0 +1,283 @@
+= Lab 7: First Playbook and Desired State
+:toc:
+:icons: font
+
+An ad hoc command does one thing once. A playbook describes the state you want and can be run
+again and again. In this lab you write your first playbook, read its output, run it twice to see
+idempotence, break it on purpose to learn the error messages, and finally reverse it.
+
+*Book:* Chapter 4. First Playbook and Ad-Hoc Commands (4.1) and Chapter 3.12 Desired state +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 35 minutes
+
+== Goals
+
+* Create a project directory and a playbook with one play and two tasks.
+* Run it with `ansible-playbook` and read the task results and the `PLAY RECAP`.
+* Prove the playbook is idempotent: the second run reports `changed=0`.
+* Recognize the most common failures: no hosts matched, unknown module, bad package name.
+* Reverse the desired state with `state: absent`.
+
+== Before you start
+
+This lab uses the nodes of the `general` lab. It has no nodes of its own.
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+ansible managed -m ansible.builtin.ping
+----
+
+== Exercise 1: Create the project and the playbook
+
+Create the project directory used in the book (4.1.1):
+
+[source,shell]
+----
+mkdir -p ~/project1/playbooks/
+cd ~/project1/playbooks/
+----
+
+Type the playbook. It installs the Apache web server, then starts it and enables it at boot.
+
+.httpd.yml
+[source,yaml]
+----
+---
+- name: Install and enable the httpd service
+  hosts: managed
+  become: true
+  tasks:
+    - name: Install httpd
+      ansible.builtin.dnf:
+        name: httpd
+        state: present
+
+    - name: Enable and start httpd
+      ansible.builtin.service:
+        name: httpd
+        state: started
+        enabled: true
+----
+
+Read it line by line: one play (`name`, `hosts`, `become`, `tasks`) and two tasks, each one naming
+a module and the state it must reach. Nothing in the file says _how_ to install or start anything.
+
+NOTE: The book installs and starts `chrony` here. The lab nodes are containers, and `chronyd`
+refuses to run without the `CAP_SYS_TIME` capability that containers do not get. On these nodes
+the chrony service never becomes active, so the play reports `changed` on every run, and
+idempotence looks broken. Try the book's `chrony.yml` at the end of the lab if you are curious;
+on a real server it behaves like `httpd.yml`.
+
+== Exercise 2: Run it and read the output
+
+Check the syntax first, then run the playbook:
+
+[source,shell]
+----
+ansible-playbook httpd.yml --syntax-check
+ansible-playbook httpd.yml
+----
+
+[source,text]
+----
+PLAY [Install and enable the httpd service] ************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [node1]
+...
+TASK [Install httpd] ***********************************************************
+changed: [node1]
+...
+TASK [Enable and start httpd] **************************************************
+changed: [node1]
+...
+PLAY RECAP *********************************************************************
+node1   : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+node2   : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+...
+----
+
+`Gathering Facts` is a task Ansible adds at the start of every play (Lab 14 covers facts).
+`ok=3` counts every task that succeeded; `changed=2` counts the ones that modified the node.
+
+Verify the result with two ad hoc commands. Apache answers `403` because the site has no content
+yet, which still proves the server is up:
+
+[source,shell]
+----
+ansible managed -a "systemctl is-active httpd"
+ansible managed -m ansible.builtin.uri -a "url=http://localhost status_code=200,403"
+----
+
+== Exercise 3: Run it again
+
+[source,shell]
+----
+ansible-playbook httpd.yml
+----
+
+[source,text]
+----
+PLAY RECAP *********************************************************************
+node1   : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+...
+----
+
+A second run of a good playbook is boring: `changed=0` (book 3.12). That is idempotence. Each
+module looked at the node, found it already in the desired state, and did nothing.
+
+.Question
+Stop the service by hand with `ansible node2 -b -a "systemctl stop httpd"`, then run the playbook
+again. Which task reports `changed`, and on which host?
+
+== Exercise 4: Read the failures
+
+Mistakes are part of the job. Make three on purpose and learn what each one looks like.
+
+*No hosts matched.* Copy the playbook, change `hosts: managed` to `hosts: webservers`, and run it:
+
+[source,shell]
+----
+sed 's/hosts: managed/hosts: webservers/' httpd.yml > wrong-group.yml
+ansible-playbook wrong-group.yml
+----
+
+[source,text]
+----
+[WARNING]: Could not match supplied host pattern, ignoring: webservers
+
+PLAY [Install and enable the httpd service] ************************************
+skipping: no hosts matched
+----
+
+The inventory has no group called `webservers`. Check the groups with `ansible-inventory --graph`.
+
+*Unknown module.* Edit a copy and misspell the module as `ansible.builtin.dnff`:
+
+[source,shell]
+----
+sed 's/ansible.builtin.dnf:/ansible.builtin.dnff:/' httpd.yml > bad-module.yml
+ansible-playbook bad-module.yml
+----
+
+[source,text]
+----
+[ERROR]: couldn't resolve module/action 'ansible.builtin.dnff'. This often indicates a misspelling,
+missing collection, or incorrect module path.
+Origin: /home/student/project1/playbooks/bad-module.yml:6:7
+----
+
+Nothing ran: Ansible checks module names when it loads the playbook. Note that it points to the
+file, line and column.
+
+*Bad package name.* This time the playbook is valid, but the node cannot do what you asked:
+
+[source,shell]
+----
+sed 's/name: httpd$/name: htttpd/' httpd.yml > bad-package.yml
+ansible-playbook bad-package.yml --limit node1
+----
+
+[source,text]
+----
+fatal: [node1]: FAILED! => {"changed": false, "failures": ["No package htttpd available."], "msg": "Failed to install some of the specified packages", "rc": 1}
+----
+
+A failed host stops running the rest of the play; the recap shows `failed=1`.
+
+TIP: If a node still asked for an SSH password instead of using your key, you would add
+`--ask-pass` (`-k`) to prompt for it, and `--ask-become-pass` (`-K`) for a sudo password.
+
+== Exercise 5: Reverse the desired state
+
+Write a second playbook that removes Apache. This first attempt stops the service and then
+removes the package:
+
+.httpd-remove.yml
+[source,yaml]
+----
+---
+- name: Stop and remove the httpd service
+  hosts: managed
+  become: true
+  tasks:
+    - name: Stop and disable httpd
+      ansible.builtin.service:
+        name: httpd
+        state: stopped
+        enabled: false
+
+    - name: Remove httpd
+      ansible.builtin.dnf:
+        name: httpd
+        state: absent
+----
+
+Run it twice:
+
+[source,shell]
+----
+ansible-playbook httpd-remove.yml
+ansible-playbook httpd-remove.yml
+----
+
+The first run works. The second run fails:
+
+[source,text]
+----
+fatal: [node1]: FAILED! => {"changed": false, "msg": "Could not find the requested service httpd: host"}
+----
+
+The service no longer exists, so it cannot be "stopped". The desired state is really just "the
+package is absent"; removing the package stops its service. Fix the playbook:
+
+.httpd-absent.yml
+[source,yaml]
+----
+---
+- name: Remove the httpd service
+  hosts: managed
+  become: true
+  tasks:
+    - name: Remove httpd (the package scripts stop the service)
+      ansible.builtin.dnf:
+        name: httpd
+        state: absent
+----
+
+[source,shell]
+----
+ansible-playbook httpd.yml
+ansible-playbook httpd-absent.yml
+ansible-playbook httpd-absent.yml
+ansible managed -a "systemctl is-active httpd"
+----
+
+The second `httpd-absent.yml` run reports `changed=0`. Write desired state, not steps.
+
+== Challenge
+
+. Add a third task to `httpd.yml` that writes `Hello from Ansible` to `/var/www/html/index.html` with `ansible.builtin.copy` and `content`. Run it twice and check the page with the `uri` module (`status_code=200`, `return_content=true`).
+. Change `hosts:` so the play only targets node1 and node3, without editing the inventory.
+. Run `ansible-lint httpd.yml`. Does it pass? Then remove the `name:` of one task and run it again.
+. Type the book's `chrony.yml` (Listing 1) and run it twice. Explain the result using the note in Exercise 1.
+
+== Clean up
+
+[source,shell]
+----
+ansible-playbook httpd-absent.yml
+----
+
+Or start with clean nodes: `nodectl reset`. Keep `~/project1`; later labs build on it.
+
+== What you practiced
+
+* A project directory and a playbook with one play and two tasks
+* `ansible-playbook` and `--syntax-check`
+* Reading task results and the `PLAY RECAP`
+* Idempotence: `changed=0` on the second run
+* Reading "no hosts matched", unknown module and failed task errors
+* Writing the desired state with `state: absent`

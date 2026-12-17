@@ -1,0 +1,426 @@
+= Lab 13: Registered Results, Lookups and Environment
+:toc:
+:icons: font
+
+Tasks return data. In this lab you save that data with `register`, read single fields from it, and
+use it to decide what runs next. Then you read data from the control node with lookups and pass
+environment variables to modules on the managed nodes, for one task or for good.
+
+*Book:* Chapter 9. Variables (9.5 Registering task results, 9.6 Lookups and external data, 9.7 Environment variables) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 45 minutes
+
+== Goals
+
+* Register a task result and read `rc`, `stdout`, `stdout_lines`, and `stderr`.
+* Use a registered result in `when`, and keep read-only commands at `changed_when: false`.
+* Read the `results` list of a registered loop.
+* Read control node data with the `file`, `env`, `pipe`, `fileglob`, and `password` lookups; compare `lookup` and `query`.
+* Set environment variables for one task with `environment`, and make one permanent with `lineinfile`.
+* Keep a value for later plays with `set_fact`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab13 && cd ~/lab13
+ansible managed -m ansible.builtin.ping
+----
+
+== Exercise 1: Register a result
+
+Type the book's example (9.5). It runs on the control node.
+
+.registering.yml
+[source,yaml]
+----
+---
+- name: Register a task result
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Print a short message
+      ansible.builtin.command: echo control.lab
+      register: host_result
+      changed_when: false
+
+    - name: Show the full registered result
+      ansible.builtin.debug:
+        var: host_result
+
+    - name: Show one field from the result
+      ansible.builtin.debug:
+        msg: "Return code was {{ host_result.rc }}"
+
+    - name: Run only when the command succeeded
+      ansible.builtin.debug:
+        msg: "Hostname is {{ host_result.stdout }}"
+      when: host_result.rc == 0
+----
+
+[source,shell]
+----
+ansible-playbook -i localhost, registering.yml
+----
+
+[source,text]
+----
+ok: [localhost] => {
+    "host_result": {
+        "changed": false,
+        "cmd": ["echo", "control.lab"],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "control.lab",
+        "stdout_lines": ["control.lab"],
+        ...
+    }
+}
+...
+    "msg": "Return code was 0"
+    "msg": "Hostname is control.lab"
+----
+
+.Question
+Remove `changed_when: false` and run again. What does the recap report, and why is that wrong for a
+command that only reads?
+
+== Exercise 2: Registered results on the nodes
+
+A registered variable belongs to each host. Here every node reports its own data, and a file that
+exists on only one node decides which task runs. First create that file on node2:
+
+[source,shell]
+----
+ansible node2 -b -m ansible.builtin.copy -a 'dest=/etc/lab-marker content="node2 was here\n" mode=0644'
+----
+
+.remote-register.yml
+[source,yaml]
+----
+---
+- name: Register results on the managed nodes
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Read the OS name
+      ansible.builtin.shell: . /etc/os-release && echo "$PRETTY_NAME"
+      register: os_line
+      changed_when: false
+
+    - name: Count the users with a login shell
+      ansible.builtin.shell: grep -c 'bash$' /etc/passwd
+      register: bash_users
+      changed_when: false
+
+    - name: Report each node
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ os_line.stdout }}, {{ bash_users.stdout }} bash users"
+
+    - name: Look for a file that may not exist
+      ansible.builtin.command: cat /etc/lab-marker
+      register: marker
+      changed_when: false
+      failed_when: false
+
+    - name: Report the marker only where it was found
+      ansible.builtin.debug:
+        msg: "Marker says {{ marker.stdout }}"
+      when: marker.rc == 0
+
+    - name: Explain where it is missing
+      ansible.builtin.debug:
+        msg: "No marker: {{ marker.stderr }}"
+      when: marker.rc != 0
+----
+
+[source,shell]
+----
+ansible-playbook remote-register.yml
+----
+
+[source,text]
+----
+    "msg": "node1: Fedora Linux 45 (Container Image), 2 bash users"
+...
+    "msg": "Marker says node2 was here"
+...
+    "msg": "No marker: cat: /etc/lab-marker: No such file or directory"
+----
+
+The two `shell` tasks need a shell: `.` (source) and a pipe-free `grep` with a quoted pattern.
+`failed_when: false` keeps the play going when `cat` returns 1; the next tasks test `rc` instead.
+
+== Exercise 3: Register a loop
+
+When the task has a `loop`, the registered variable holds a `results` list with one entry per item.
+
+.loop-register.yml
+[source,yaml]
+----
+---
+- name: Loop examples
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Echo each item and register the loop
+      ansible.builtin.command: "echo This is my item: {{ item }}"
+      loop:
+        - one
+        - two
+      register: echo_results
+      changed_when: false
+
+    - name: Show how many results came back
+      ansible.builtin.debug:
+        msg: "{{ echo_results.results | length }} results"
+
+    - name: Show each registered loop result
+      ansible.builtin.debug:
+        msg: "{{ item.item }} -> {{ item.stdout }}"
+      loop: "{{ echo_results.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+----
+
+[source,shell]
+----
+ansible-playbook -i localhost, loop-register.yml
+----
+
+[source,text]
+----
+    "msg": "2 results"
+ok: [localhost] => (item=one) => {
+    "msg": "one -> This is my item: one"
+ok: [localhost] => (item=two) => {
+    "msg": "two -> This is my item: two"
+----
+
+`item.item` is the original loop value. `loop_control.label` keeps the output short; remove it to see
+how long each result really is.
+
+== Exercise 4: Lookups
+
+Lookups run on the control node while Ansible templates a task (9.6). Create some local data:
+
+[source,shell]
+----
+echo 1.2.0 > version.txt
+mkdir -p notes
+echo "first note" > notes/a.txt
+echo "second note" > notes/b.txt
+----
+
+.lookups.yml
+[source,yaml]
+----
+---
+- name: Lookups read data on the control node
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Read a local file with the file lookup
+      ansible.builtin.debug:
+        msg: "App version is {{ lookup('ansible.builtin.file', 'version.txt') | trim }}"
+
+    - name: Read an environment variable with the env lookup
+      ansible.builtin.debug:
+        msg: "HOME on the control node is {{ lookup('ansible.builtin.env', 'HOME') }}"
+
+    - name: Run a local command with the pipe lookup
+      ansible.builtin.debug:
+        msg: "Control node kernel is {{ lookup('ansible.builtin.pipe', 'uname -r') }}"
+
+    - name: List local files with fileglob (lookup returns one string)
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.fileglob', 'notes/*.txt') }}"
+
+    - name: List local files with fileglob (query returns a list)
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.fileglob', 'notes/*.txt') }}"
+
+    - name: Generate a password once and keep it in a file
+      ansible.builtin.debug:
+        msg: "Password is {{ lookup('ansible.builtin.password', 'credentials/appuser length=12 chars=ascii_letters,digits') }}"
+----
+
+[source,shell]
+----
+ansible-playbook -i localhost, lookups.yml
+cat credentials/appuser
+ansible-playbook -i localhost, lookups.yml | grep 'Password is'
+----
+
+[source,text]
+----
+    "msg": "App version is 1.2.0"
+    "msg": "HOME on the control node is /home/student"
+    "msg": "Control node kernel is 6.x.y-200.fc44.x86_64"
+    "msg": "/home/student/lab13/notes/b.txt,/home/student/lab13/notes/a.txt"
+    "msg": [
+        "/home/student/lab13/notes/b.txt",
+        "/home/student/lab13/notes/a.txt"
+    ]
+    "msg": "Password is v4SJZfHsSrId"
+----
+
+* `lookup` joins several results into one comma-separated string; `query` returns a list. Use `query`
+  when you loop.
+* The `password` lookup created `credentials/appuser` the first time and reads the same password on
+  every later run.
+* Relative paths resolve from the playbook directory, and every lookup reads the *control node*,
+  never a managed node.
+
+List all lookup plugins:
+
+[source,shell]
+----
+ansible-doc -t lookup -l
+----
+
+== Exercise 5: Environment for one task
+
+The `environment` keyword passes variables to the process that runs a module on the managed node,
+for that task only (9.7.1).
+
+.environment.yml
+[source,yaml]
+----
+---
+- name: Task environment on the managed nodes
+  hosts: node1
+  gather_facts: false
+  vars:
+    app_env:
+      APP_ENV: lab
+      APP_COLOR: blue
+  tasks:
+    - name: Print environment values for this task only
+      ansible.builtin.command: /bin/sh -c 'echo APP_ENV=$APP_ENV APP_COLOR=$APP_COLOR'
+      environment: "{{ app_env }}"
+      register: env_out
+      changed_when: false
+
+    - name: Show the command output
+      ansible.builtin.debug:
+        msg: "{{ env_out.stdout }}"
+
+    - name: The next task does not see them
+      ansible.builtin.command: /bin/sh -c 'echo APP_ENV=$APP_ENV'
+      register: no_env
+      changed_when: false
+
+    - name: Show the second output
+      ansible.builtin.debug:
+        msg: "{{ no_env.stdout }}"
+----
+
+[source,shell]
+----
+ansible-playbook environment.yml
+----
+
+[source,text]
+----
+    "msg": "APP_ENV=lab APP_COLOR=blue"
+    "msg": "APP_ENV="
+----
+
+Move `environment: "{{ app_env }}"` from the task to the play (next to `vars:`) and run again. Now
+both tasks see the values.
+
+== Exercise 6: Make it permanent, keep it with set_fact
+
+To keep a variable after the play ends, write it to a file with a module (9.7.3). `set_fact` then
+stores the value on the host for the rest of the run, even in later plays.
+
+.persist-env.yml
+[source,yaml]
+----
+---
+- name: Persist an environment variable for the student account
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Set APP_ENV in the user profile
+      ansible.builtin.lineinfile:
+        path: ~/.bash_profile
+        regexp: '^export APP_ENV='
+        line: 'export APP_ENV=lab'
+        create: true
+        mode: "0644"
+
+    - name: Read it from a new login shell
+      ansible.builtin.command: bash -lc 'echo $APP_ENV'
+      register: login_env
+      changed_when: false
+
+    - name: Keep the value as a fact for later tasks
+      ansible.builtin.set_fact:
+        node_app_env: "{{ login_env.stdout }}"
+
+    - name: Show the fact
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} has APP_ENV={{ node_app_env }}"
+
+- name: A second play still sees the fact
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: Show the value set in the first play
+      ansible.builtin.debug:
+        msg: "Still known in play 2: {{ node_app_env }}"
+----
+
+[source,shell]
+----
+ansible-playbook persist-env.yml
+ansible-playbook persist-env.yml
+ssh node1 'bash -lc "echo APP_ENV is \$APP_ENV"'
+----
+
+[source,text]
+----
+    "msg": "node1 has APP_ENV=lab"
+...
+    "msg": "Still known in play 2: lab"
+node1 : ok=5    changed=1 ...      <- first run
+node1 : ok=5    changed=0 ...      <- second run: lineinfile is idempotent
+APP_ENV is lab
+----
+
+.Check your work
+Run `ansible-playbook environment.yml` again. Does the second task still print an empty `APP_ENV`?
+(Hint: Ansible's command module does not start a login shell.)
+
+== Challenge
+
+. Register `ansible.builtin.stat` of `/etc/lab-marker` on all nodes and print only the nodes where
+  `stat.exists` is true.
+. Use `query('ansible.builtin.fileglob', 'notes/*.txt')` in a `loop` with
+  `lookup('ansible.builtin.file', item)` to print the content of every note.
+. Use the `password` lookup to give each node its own password file
+  (`credentials/{{ inventory_hostname }}`) and print the length of each password.
+
+== Clean up
+
+You changed `/etc/lab-marker` and `~/.bash_profile` on the nodes. Recreate clean nodes:
+
+[source,shell]
+----
+nodectl reset
+----
+
+== What you practiced
+
+* `register` stores a result per host; read `rc`, `stdout`, `stdout_lines`, and `stderr` from it.
+* `changed_when: false` and `failed_when` make the result say what really happened.
+* A registered loop holds a `results` list; `item.item` is the original value.
+* Lookups (`file`, `env`, `pipe`, `fileglob`, `password`) read the control node; `query` returns a list.
+* `environment` affects only the module process; `lineinfile` makes a value permanent; `set_fact` keeps a value for the rest of the run.

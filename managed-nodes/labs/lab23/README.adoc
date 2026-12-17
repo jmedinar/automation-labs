@@ -1,0 +1,536 @@
+= Lab 23: Performance
+:toc:
+:icons: font
+
+Ansible works on several hosts at once, and many small settings decide how fast a run finishes and how many hosts it touches at the same time. In this lab you measure: you time playbooks with different forks, strategies, batches, connection settings, and fact gathering, and you profile tasks with callback plugins.
+
+*Book:* Chapter 20. Performance (all sections) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 60 minutes
+
+== Goals
+
+* Measure the effect of `forks`, `strategy`, pipelining, and fact caching.
+* Roll a change out in batches with `serial` and stop it with `max_fail_percentage`.
+* Control single tasks with `throttle`, `run_once`, `delegate_to`, and `delegate_facts`.
+* Run long tasks in the background with `async`, `poll`, and `async_status`.
+* Select tasks with tags, change the host order, and profile a run.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab23 && cd ~/lab23
+ansible managed -m ansible.builtin.ping
+----
+
+Create a project `ansible.cfg`. You will add settings to it during the lab.
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+# A project ansible.cfg replaces ~/.ansible.cfg: repeat what this lab needs.
+inventory = ~/.lab/inventory.ini
+private_key_file = ~/.ssh/id_ansible_ed25519
+interpreter_python = /usr/bin/python3
+host_key_checking = false
+forks = 5
+----
+
+IMPORTANT: A project `ansible.cfg` *replaces* `~/.ansible.cfg` completely (Book 6.1). That is why the inventory and SSH key settings are repeated.
+
+[source,shell]
+----
+ansible-config dump | grep -i forks
+----
+
+[source,text]
+----
+DEFAULT_FORKS(/home/student/lab23/ansible.cfg) = 5
+----
+
+TIP: Prefix any command with `time` to measure it, for example `time ansible-playbook sleep.yml`. Compare the `real` line. Your numbers will differ from the ones below; the _ratio_ is what matters.
+
+== Exercise 1: Forks
+
+.sleep.yml
+[source,yaml]
+----
+---
+- name: Parallel work with forks
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Pretend to do 3 seconds of work
+      ansible.builtin.command: sleep 3
+      changed_when: false
+----
+
+[source,shell]
+----
+time ansible-playbook sleep.yml -f 1
+time ansible-playbook sleep.yml -f 4
+----
+
+[source,text]
+----
+real    0m23.270s     # -f 1: one host at a time
+real    0m9.976s      # -f 4: all four hosts together
+----
+
+.Question
+With `forks = 2`, how long do you expect the run to take? Try it.
+
+== Exercise 2: Strategies
+
+With the default `linear` strategy every host finishes a task before any host starts the next one. With `free` each host runs ahead on its own.
+
+.strategy.yml
+[source,yaml]
+----
+---
+- name: Linear or free strategy
+  hosts: managed
+  gather_facts: false
+  strategy: "{{ lab_strategy | default('linear') }}"
+  tasks:
+    - name: Step 1 takes a different time on every node
+      ansible.builtin.command: "sleep {{ 4 | random(start=1) }}"
+      changed_when: false
+
+    - name: Step 2
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} finished step 2"
+
+    - name: Step 3
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} finished step 3"
+----
+
+[source,shell]
+----
+ansible-playbook strategy.yml
+ansible-playbook strategy.yml -e lab_strategy=free
+ansible-doc -t strategy -l
+----
+
+[source,text]
+----
+# linear                              # free
+TASK [Step 1 ...]                     TASK [Step 1 ...]
+ok: [node2]                           ok: [node1]
+ok: [node4]                           TASK [Step 2]
+ok: [node1]                           ok: [node1] => {
+ok: [node3]                           TASK [Step 3]
+TASK [Step 2]                         ok: [node1] => {
+ok: [node1] => {                      TASK [Step 1 ...]
+...                                   ok: [node2]
+----
+
+The `free` output is harder to read, but fast hosts no longer wait for slow ones.
+
+== Exercise 3: Rolling updates with serial
+
+`serial` runs the *whole play* on one batch of hosts before the next batch starts. Notice that the play header prints once per batch.
+
+.serial.yml
+[source,yaml]
+----
+---
+- name: Rolling update in batches
+  hosts: managed
+  gather_facts: false
+  serial: "{{ lab_serial | default(2) }}"
+  tasks:
+    - name: Update the application
+      ansible.builtin.debug:
+        msg: "Updating {{ inventory_hostname }} in batch with {{ ansible_play_batch }}"
+
+    - name: Health check (node2 is broken when lab_break is set)
+      ansible.builtin.command: /bin/true
+      changed_when: false
+      failed_when: inventory_hostname == lab_break | default('none')
+----
+
+[source,shell]
+----
+ansible-playbook serial.yml
+ansible-playbook serial.yml -e lab_serial=1
+ansible-playbook serial.yml -e lab_serial=50% -e lab_break=node2
+----
+
+[source,text]
+----
+PLAY [Rolling update in batches] ***********************************************
+    "msg": "Updating node1 in batch with ['node1', 'node2']"
+    "msg": "Updating node2 in batch with ['node1', 'node2']"
+fatal: [node2]: FAILED! => ...
+PLAY [Rolling update in batches] ***********************************************
+    "msg": "Updating node3 in batch with ['node3', 'node4']"
+...
+----
+
+One failed host does not stop the other batches. When the failures matter, set a threshold. `serial` can also be a list of growing batch sizes:
+
+.serial_list.yml
+[source,yaml]
+----
+---
+- name: Growing batches with a failure threshold
+  hosts: managed
+  gather_facts: false
+  serial:
+    - 1
+    - 25%
+    - 100%
+  max_fail_percentage: 0
+  tasks:
+    - name: Update the application
+      ansible.builtin.debug:
+        msg: "Batch {{ ansible_play_batch }}"
+
+    - name: Health check (fails on the host named in lab_break)
+      ansible.builtin.command: /bin/true
+      changed_when: false
+      failed_when: inventory_hostname == lab_break | default('none')
+----
+
+[source,shell]
+----
+ansible-playbook serial_list.yml
+ansible-playbook serial_list.yml -e lab_break=node2
+----
+
+[source,text]
+----
+    "msg": "Batch ['node1']"
+    "msg": "Batch ['node2']"
+fatal: [node2]: FAILED! => ...
+NO MORE HOSTS LEFT *************************************************************
+----
+
+.Question
+Why did `node3` and `node4` never run? What happens with `max_fail_percentage: 50`?
+
+== Exercise 4: throttle, run_once, and delegation
+
+.once.yml
+[source,yaml]
+----
+---
+- name: Throttle, run_once and delegation
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Heavy task, only one host at a time
+      ansible.builtin.command: sleep 1
+      changed_when: false
+      throttle: 1
+
+    - name: Runs once for the whole play, on the control node
+      ansible.builtin.command: date +%T
+      register: lab_start
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+
+    - name: Every host can read the run_once result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} sees start time {{ lab_start.stdout }}"
+
+    - name: Gather the network facts of node4 (the task runs once, for node1)
+      ansible.builtin.setup:
+        gather_subset:
+          - "!all"
+          - "!min"
+          - network
+      delegate_to: node4
+      delegate_facts: true
+      run_once: true
+
+    - name: The facts were stored on node4, not on node1
+      ansible.builtin.debug:
+        msg: "node4 address is {{ hostvars['node4']['ansible_facts']['default_ipv4']['address'] }}"
+      run_once: true
+----
+
+[source,shell]
+----
+ansible-playbook once.yml
+----
+
+[source,text]
+----
+TASK [Runs once for the whole play, on the control node] ***********************
+ok: [node1 -> localhost]
+TASK [Every host can read the run_once result] *********************************
+    "msg": "node1 sees start time 21:56:03"
+    "msg": "node2 sees start time 21:56:03"
+...
+TASK [Gather the network facts of node4 (the task runs once, for node1)] *******
+ok: [node1 -> node4(10.8.0.14)]
+TASK [The facts were stored on node4, not on node1] ****************************
+    "msg": "node4 address is 10.8.0.14"
+----
+
+* `throttle: 1` limits that one task to one host at a time. It can never exceed `forks` or `serial`.
+* `run_once` runs the task for the first host only and shares the registered result with every host.
+* `delegate_facts: true` stores the facts on the delegated host (`node4`) instead of the play host.
+
+NOTE: `ansible-lint once.yml` warns `run-once[task]`: with `strategy: free` there is no "first host", so `run_once` may behave differently. Keep `run_once` in `linear` plays.
+
+== Exercise 5: Asynchronous tasks
+
+.async.yml
+[source,yaml]
+----
+---
+- name: Long tasks in the background
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Start a 15 second job and do not wait
+      ansible.builtin.command: sleep 15
+      async: 60
+      poll: 0
+      register: lab_job
+      changed_when: false
+
+    - name: Do other work while the job runs
+      ansible.builtin.debug:
+        msg: "Job {{ lab_job.ansible_job_id }} is running on {{ inventory_hostname }}"
+
+    - name: Wait until the job finishes
+      ansible.builtin.async_status:
+        jid: "{{ lab_job.ansible_job_id }}"
+      register: lab_result
+      until: lab_result.finished
+      retries: 10
+      delay: 3
+----
+
+[source,shell]
+----
+time ansible-playbook async.yml
+----
+
+[source,text]
+----
+TASK [Do other work while the job runs] ****************************************
+ok: [node1] => {
+    "msg": "Job j510414285212.1234 is running on node1"
+...
+TASK [Wait until the job finishes] *********************************************
+FAILED - RETRYING: [node1]: Wait until the job finishes (10 retries left).
+...
+changed: [node1]
+----
+
+`poll: 0` starts the job and moves on. `async_status` with `until`, `retries`, and `delay` checks it later. The final result is the result of the job itself, so it reports `changed` like the command would.
+
+== Exercise 6: Connection efficiency
+
+Add an `[ssh_connection]` section to `ansible.cfg`:
+
+[source,ini]
+----
+[ssh_connection]
+pipelining = true
+ssh_args = -C -o ControlMaster=auto -o ControlPersist=600s
+----
+
+.many.yml
+[source,yaml]
+----
+---
+- name: Many small tasks
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Small task
+      ansible.builtin.stat:
+        path: "/etc/{{ item }}"
+      loop: [hosts, passwd, group, hostname, os-release, fstab, shells, services]
+----
+
+Compare pipelining off and on. Environment variables override `ansible.cfg` for one run:
+
+[source,shell]
+----
+time ANSIBLE_PIPELINING=false ansible-playbook many.yml
+time ANSIBLE_PIPELINING=true ansible-playbook many.yml
+----
+
+[source,text]
+----
+real    0m22.580s     # pipelining off
+real    0m12.111s     # pipelining on
+----
+
+NOTE: The book writes `ControlPersist = 600` as its own line. That is not an Ansible setting and is silently ignored. ControlPersist is an OpenSSH option, so it goes inside `ssh_args`. The default `ssh_args` is already `-C -o ControlMaster=auto -o ControlPersist=60s`. On the lab network (all local) the gain from a longer ControlPersist is small; over a WAN it is large.
+
+== Exercise 7: Host order and tags
+
+.order.yml
+[source,yaml]
+----
+---
+- name: Host order
+  hosts: managed
+  gather_facts: false
+  order: "{{ lab_order | default('inventory') }}"
+  tasks:
+    - name: Show the host
+      ansible.builtin.debug:
+        var: inventory_hostname
+      throttle: 1
+----
+
+[source,shell]
+----
+ansible-playbook order.yml -e lab_order=sorted
+ansible-playbook order.yml -e lab_order=reverse_sorted
+ansible-playbook order.yml -e lab_order=shuffle
+----
+
+.tags.yml
+[source,yaml]
+----
+---
+- name: Tags select what runs
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: Install packages
+      ansible.builtin.debug:
+        msg: installing
+      tags: packages
+
+    - name: Configure the service
+      ansible.builtin.debug:
+        msg: configuring
+      tags: [config, service]
+
+    - name: Always check connectivity
+      ansible.builtin.ping:
+      tags: always
+
+    - name: Dangerous cleanup, only on request
+      ansible.builtin.debug:
+        msg: cleaning up
+      tags: never, cleanup
+
+    - name: Untagged task
+      ansible.builtin.debug:
+        msg: untagged
+----
+
+Predict which tasks run, then check:
+
+[source,shell]
+----
+ansible-playbook tags.yml --list-tags
+ansible-playbook tags.yml
+ansible-playbook tags.yml --tags config
+ansible-playbook tags.yml --skip-tags packages
+ansible-playbook tags.yml --tags cleanup
+ansible-playbook tags.yml --tags untagged
+----
+
+[source,text]
+----
+TASK TAGS: [always, cleanup, config, never, packages, service]
+(no option)        Install packages, Configure the service, Always check connectivity, Untagged task
+--tags config      Configure the service, Always check connectivity
+--tags cleanup     Always check connectivity, Dangerous cleanup, only on request
+--tags untagged    Always check connectivity, Untagged task
+----
+
+== Exercise 8: Facts, caching, and profiling
+
+Add these lines to the `[defaults]` section of `ansible.cfg` (above `[ssh_connection]`):
+
+[source,ini]
+----
+gathering = smart
+fact_caching = jsonfile
+fact_caching_connection = /tmp/ansible_fact_cache
+fact_caching_timeout = 86400
+callbacks_enabled = ansible.posix.timer, ansible.posix.profile_tasks
+----
+
+.facts.yml
+[source,yaml]
+----
+---
+- name: Facts with caching
+  hosts: managed
+  tasks:
+    - name: Show a fact
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} runs {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+----
+
+[source,shell]
+----
+ansible-playbook facts.yml
+ansible-playbook facts.yml
+ls /tmp/ansible_fact_cache
+jq -r '.__payload__ | fromjson | .ansible_distribution' /tmp/ansible_fact_cache/s1_node1
+----
+
+[source,text]
+----
+# first run
+Playbook run took 0 days, 0 hours, 0 minutes, 3 seconds
+TASKS RECAP ********************************************************************
+Gathering Facts --------------------------------------------------------- 3.07s
+Show a fact ------------------------------------------------------------- 0.17s
+# second run: no Gathering Facts task at all
+TASKS RECAP ********************************************************************
+Show a fact ------------------------------------------------------------- 0.17s
+s1_node1  s1_node2  s1_node3  s1_node4
+Fedora
+----
+
+`timer` adds the total run time and `profile_tasks` lists the slowest tasks. Both come from `ansible.posix`. With `gathering = smart` and a cache, facts are gathered once and reused until the timeout.
+
+When a play needs only a few facts, gather a subset instead of everything:
+
+[source,yaml]
+----
+- name: Collect network-related facts only
+  ansible.builtin.setup:
+    gather_subset:
+      - "!all"
+      - "!min"
+      - network
+----
+
+== Challenge
+
+. Run `sleep.yml` with `forks = 2` and `serial: 1` in the play. Which setting wins, and why?
+. Rewrite `many.yml` so the `stat` loop becomes a single task (hint: `ansible.builtin.find` or a `command` with all paths) and compare `profile_tasks` output.
+. Make `facts.yml` stop gathering facts (`gather_facts: false`) but still print the distribution by gathering only the `distribution` subset.
+. Combine `serial: 2`, a handler, and `--tags` in one playbook: which handlers run when you skip the task that notifies them?
+
+== Clean up
+
+[source,shell]
+----
+rm -rf /tmp/ansible_fact_cache
+----
+
+Nothing was changed on the managed nodes.
+
+== What you practiced
+
+* `forks`, `-f`, and the `linear` and `free` strategies.
+* `serial` (number, percentage, list) and `max_fail_percentage`.
+* `throttle`, `run_once`, `delegate_to`, and `delegate_facts`.
+* `async`, `poll: 0`, and `async_status` with `until`, `retries`, and `delay`.
+* Pipelining and ControlPersist through `ssh_args`.
+* `order`, tags (`always`, `never`, `untagged`), fact caching, and profiling callbacks.

@@ -1,0 +1,45 @@
+# Description: Installing Ansible: clean Fedora, Ubuntu and openSUSE nodes
+#
+# Each lab directory holds a compose.yml (the containers) and usually an
+# inventory.ini (what students point Ansible at). nodectl reads the node names
+# and addresses for /etc/hosts from container_name and ipv4_address below, so
+# keep the inventory's ansible_host values equal to the ipv4_address values.
+# nodectl starts it with: podman-compose -p lab1 -f compose.yml up -d
+
+x-podman:
+  in_pod: false   # every node needs its own IP address, so no shared pod
+
+services:
+  fedora:
+    image: localhost/lab-node-fedora:latest
+    container_name: fedora
+    hostname: fedora
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.21
+
+  ubuntu:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: ubuntu
+    hostname: ubuntu
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.22
+
+  opensuse:
+    image: localhost/lab-node-opensuse:latest
+    container_name: opensuse
+    hostname: opensuse
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.23
+
+networks:
+  labnet:
+    external: true   # created by nodectl (10.8.0.0/24)

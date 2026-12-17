@@ -1,0 +1,419 @@
+= Lab 22: Collections
+:toc:
+:icons: font
+
+A collection packages modules, plugins, roles, and documentation under one namespace. In this lab you look at the collections already on your control node, learn where Ansible searches for them, and then build your own collection `local.colors`. It holds the `blue` test plugin from Lab 21 and a small role. You package it as a tarball and install it somewhere else. Everything stays on the control node: nothing is downloaded.
+
+*Book:* Chapter 19. Collections (19.1-19.6) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 50 minutes
+
+== Goals
+
+* Use Fully Qualified Collection Names (FQCN) and know why short names are risky.
+* List installed collections and find where Ansible looks for them.
+* Create a collection with a test plugin and a role, and call both by FQCN.
+* Build a collection tarball and install it from a file and from `requirements.yml`.
+* Reject a module for a whole project with `plugin_filters_cfg`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab22 && cd ~/lab22
+ansible managed -m ansible.builtin.ping
+----
+
+You need `blue.py` from Lab 21 (`~/lab21/test_plugins/blue.py`). If you skipped that lab, type it from Lab 21, Exercise 5.
+
+== Exercise 1: What is installed
+
+[source,shell]
+----
+ansible-galaxy collection list
+ansible-galaxy collection list community.general
+ansible-doc -l community.general | wc -l
+ansible-doc community.general.ini_file
+----
+
+[source,text]
+----
+# /usr/lib/python3.14/site-packages/ansible_collections
+Collection                               Version
+---------------------------------------- -------
+amazon.aws                               ...
+ansible.posix                            ...
+community.general                        ...
+...
+# /home/student/.ansible/collections/ansible_collections
+community.general                        ...
+----
+
+NOTE: The `ansible` package installs a large set of collections under the Python `site-packages` directory. The lab setup installed `ansible.posix`, `community.general`, `community.crypto`, and `containers.podman` again under `~/.ansible/collections`. When a collection exists in two places, the first path in the search order wins, so read the version column carefully.
+
+.Question
+Scroll to the end of the `ini_file` documentation. What does the `EXAMPLES` section give you?
+
+== Exercise 2: FQCN and short names
+
+.short_names.yml
+[source,yaml]
+----
+---
+- name: Short module names with play-level collections
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  collections:
+    - community.general
+  tasks:
+    - name: Print a message with the short name
+      debug:
+        msg: "Hello, World!"
+
+    - name: Print a message with the FQCN (recommended)
+      ansible.builtin.debug:
+        msg: "Hello, World!"
+----
+
+[source,shell]
+----
+ansible-playbook short_names.yml
+ansible-lint short_names.yml
+----
+
+[source,text]
+----
+fqcn[keyword]: Avoid `collections` keyword by using FQCN for all plugins, modules, roles and playbooks.
+short_names.yml:2:3
+fqcn[action-core]: Use FQCN for builtin module actions (debug).
+short_names.yml:10:7 Use `ansible.builtin.debug` or `ansible.legacy.debug` instead.
+----
+
+Both tasks work today. The short name `debug` keeps working only while no listed collection ships its own `debug`. The FQCN always names exactly one implementation, and that is why `ansible-lint` insists on it.
+
+== Exercise 3: Where collections live
+
+Collections live under `<path>/ansible_collections/<namespace>/<name>/`. The search order comes from `collections_path` in `ansible.cfg` (or the `ANSIBLE_COLLECTIONS_PATH` environment variable). A `collections/` directory next to the playbook is always searched too.
+
+Create a project `ansible.cfg`:
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+# A project ansible.cfg replaces ~/.ansible.cfg: repeat what this lab needs.
+inventory = ~/.lab/inventory.ini
+private_key_file = ~/.ssh/id_ansible_ed25519
+interpreter_python = /usr/bin/python3
+host_key_checking = false
+# Project collections first, then the user and system locations.
+collections_path = ./collections:~/.ansible/collections:/usr/share/ansible/collections
+----
+
+IMPORTANT: A project `ansible.cfg` *replaces* `~/.ansible.cfg` completely (Book 6.1). That is why the inventory and SSH key settings are repeated here.
+
+[source,shell]
+----
+ansible --version | grep -E 'config file|collection location'
+ansible-config dump | grep -i collections
+ANSIBLE_COLLECTIONS_PATH=/tmp ansible-config dump | grep -i collections_paths
+----
+
+[source,text]
+----
+  config file = /home/student/lab22/ansible.cfg
+  ansible collection location = /home/student/lab22/collections:/home/student/.ansible/collections:/usr/share/ansible/collections
+COLLECTIONS_PATHS(/home/student/lab22/ansible.cfg) = ['/home/student/lab22/collections', ...]
+COLLECTIONS_PATHS(env: ANSIBLE_COLLECTIONS_PATH) = ['/tmp']
+----
+
+== Exercise 4: Create local.colors
+
+[source,shell]
+----
+ansible-galaxy collection init local.colors --init-path ./collections/ansible_collections
+tree collections
+mkdir -p collections/ansible_collections/local/colors/plugins/test
+cp ~/lab21/test_plugins/blue.py collections/ansible_collections/local/colors/plugins/test/blue.py
+----
+
+Test plugins in a collection live in `plugins/test/`. Call the test with its FQCN:
+
+.fqcn.yml
+[source,yaml]
+----
+---
+- name: Verification of color with the FQCN
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    my_color: blue
+  tasks:
+    - name: Check if my_color is a form of blue
+      ansible.builtin.assert:
+        that: my_color is local.colors.blue
+----
+
+[source,shell]
+----
+ansible-playbook fqcn.yml
+ansible-playbook fqcn.yml -e my_color=red
+----
+
+[source,text]
+----
+"msg": "All assertions passed"
+...
+"msg": "Assertion failed"
+----
+
+Now try the short name with play-level `collections:`:
+
+.short.yml
+[source,yaml]
+----
+---
+- name: Verification of color with a short test name
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  collections:
+    - local.colors
+  vars:
+    my_color: blue
+  tasks:
+    - name: Check if my_color is a form of blue
+      ansible.builtin.assert:
+        that: my_color is blue
+----
+
+[source,shell]
+----
+ansible-playbook short.yml
+----
+
+[source,text]
+----
+[ERROR]: Task failed: Syntax error in expression: No test named 'blue'.
+----
+
+The play-level `collections:` keyword helps Ansible find *modules and roles* by short name. Jinja tests and filters from a collection always need the FQCN.
+
+== Exercise 5: A role inside the collection
+
+Roles in a collection live under `roles/` and are called as `namespace.collection.role`.
+
+[source,shell]
+----
+mkdir -p collections/ansible_collections/local/colors/roles/hello/{tasks,defaults}
+----
+
+.collections/ansible_collections/local/colors/roles/hello/defaults/main.yml
+[source,yaml]
+----
+---
+hello_color: blue
+----
+
+.collections/ansible_collections/local/colors/roles/hello/tasks/main.yml
+[source,yaml]
+----
+---
+- name: Say hello in a color
+  ansible.builtin.debug:
+    msg: "Hello from {{ inventory_hostname }}, my favorite color is {{ hello_color }}"
+
+- name: Check the color with the test from the same collection
+  ansible.builtin.debug:
+    msg: "{{ hello_color }} is a form of blue: {{ hello_color is local.colors.blue }}"
+----
+
+.role.yml
+[source,yaml]
+----
+---
+- name: Use a role from a collection
+  hosts: managed
+  gather_facts: false
+  roles:
+    - role: local.colors.hello
+      vars:
+        hello_color: "#00f"
+----
+
+[source,shell]
+----
+ansible-playbook role.yml
+----
+
+[source,text]
+----
+TASK [local.colors.hello : Say hello in a color] *******************************
+ok: [node1] => {
+    "msg": "Hello from node1, my favorite color is #00f"
+}
+...
+TASK [local.colors.hello : Check the color with the test from the same collection] ***
+ok: [node1] => {
+    "msg": "#00f is a form of blue: True"
+}
+----
+
+== Exercise 6: Build and install a tarball
+
+Edit two lines of `collections/ansible_collections/local/colors/galaxy.yml`:
+
+[source,yaml]
+----
+authors:
+- Student <student@example.com>
+description: Color tests and a hello role for the Ansible lab
+----
+
+Build the artifact and install it into a different project:
+
+[source,shell]
+----
+ansible-galaxy collection build collections/ansible_collections/local/colors
+tar tzf local-colors-1.0.0.tar.gz
+mkdir -p ~/lab22-other
+ansible-galaxy collection install ./local-colors-1.0.0.tar.gz -p ~/lab22-other/collections
+----
+
+[source,text]
+----
+Created collection for local.colors at /home/student/lab22/local-colors-1.0.0.tar.gz
+...
+[WARNING]: The specified collections path '/home/student/lab22-other/collections' is not part of the configured Ansible collections paths ... unless within a playbook-adjacent collections directory.
+local.colors:1.0.0 was installed successfully
+----
+
+The warning is expected: the collection will be found because the playbook in `~/lab22-other` sits next to that `collections/` directory.
+
+[source,shell]
+----
+cp fqcn.yml ~/lab22-other/
+cd ~/lab22-other && ansible-playbook fqcn.yml && cd ~/lab22
+----
+
+A project usually lists what it needs in `requirements.yml`. A local tarball uses `type: file`:
+
+.requirements.yml
+[source,yaml]
+----
+---
+collections:
+  - name: ./local-colors-1.0.0.tar.gz
+    type: file
+----
+
+[source,shell]
+----
+ansible-galaxy collection install -r requirements.yml -p ~/lab22-other/collections
+ansible-galaxy collection install -r requirements.yml -p ~/lab22-other/collections --force
+ansible-galaxy collection list -p ~/lab22-other/collections
+----
+
+The first command answers _Nothing to do_ because version 1.0.0 is already installed. `--force` reinstalls it.
+
+For collections from Galaxy, pin versions in `requirements.yml` so an update cannot break your project:
+
+[source,yaml]
+----
+collections:
+  - name: community.postgresql
+    version: '>=1.0.0,<2.0.0'
+----
+
+NOTE: Optional, needs internet: `ansible-galaxy collection install community.postgresql -p ./collections` and `ansible-galaxy collection download -r requirements.yml -p ./offline` (for air-gapped systems). Installation sources and their order are set in the `[galaxy]` section with `server_list` and one `[galaxy_server.<name>]` section per source (Book 19.5).
+
+== Exercise 7: Reject a module for the project
+
+`plugin_filters_cfg` points to a YAML file that lists modules nobody may use. Type the filter file:
+
+.plugin_filters.yaml
+[source,yaml]
+----
+---
+filter_version: '1.0'
+module_rejectlist:
+  # Nobody in this project may run shell commands: use command or a real module.
+  - ansible.builtin.shell
+  - shell
+----
+
+Add one line to the `[defaults]` section of `ansible.cfg`:
+
+[source,ini]
+----
+plugin_filters_cfg = ./plugin_filters.yaml
+----
+
+.blocked.yml
+[source,yaml]
+----
+---
+- name: Try a blocked module
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Run a shell command
+      ansible.builtin.shell: echo "this should not run"
+      changed_when: false
+----
+
+[source,shell]
+----
+ansible-config dump --only-changed | grep -i filters
+ansible-playbook blocked.yml
+ansible localhost -m shell -a 'echo hi'
+ansible localhost -m ansible.builtin.command -a 'echo hi'
+----
+
+[source,text]
+----
+[ERROR]: couldn't resolve module/action 'ansible.builtin.shell'. ...
+[ERROR]: Task failed: Cannot resolve 'shell' to an action or module.
+localhost | CHANGED | rc=0 >>
+hi
+----
+
+[IMPORTANT]
+====
+The book's listing needs three corrections for ansible-core 2.20:
+
+* The setting lives in the `[defaults]` section (the book prints `[default]`).
+* The list key is `module_rejectlist`. The old name `module_blacklist` now crashes every Ansible command with `KeyError: 'module_rejectlist'`.
+* Entries are matched by exact name: `ansible.builtin.shell` blocks only the FQCN and `shell` blocks only the short name. List both.
+====
+
+Remove the `plugin_filters_cfg` line from `ansible.cfg` when you are done.
+
+== Challenge
+
+. Add a filter plugin `plugins/filter/shout.py` to `local.colors` that upper-cases a string and adds `!`. Call it as `{{ 'hello' | local.colors.shout }}`.
+. Bump the collection version to `1.1.0` in `galaxy.yml`, build it again, and upgrade `~/lab22-other` from the new tarball.
+. Write `meta/runtime.yml` with `requires_ansible: '>=2.16.0'` and rebuild. Where does that value appear in the tarball?
+. Run `ansible-doc -t test local.colors.blue`. Why does it report missing documentation? (Hint: the book's 19.7 note about documenting before publishing.)
+
+== Clean up
+
+[source,shell]
+----
+rm -rf ~/lab22-other
+----
+
+Keep `~/lab22`; nothing was changed on the managed nodes.
+
+== What you practiced
+
+* FQCNs, play-level `collections:`, and why `ansible-lint` prefers FQCNs.
+* `ansible-galaxy collection list`, `ansible-doc`, `collections_path`, and `ANSIBLE_COLLECTIONS_PATH`.
+* `ansible-galaxy collection init`, `plugins/test/`, and roles inside a collection.
+* `ansible-galaxy collection build` and installs from a tarball and from `requirements.yml`.
+* Blocking modules with `plugin_filters_cfg` and `module_rejectlist`.

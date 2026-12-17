@@ -1,0 +1,489 @@
+= Lab 19: Roles
+:toc:
+:icons: font
+
+A role packages tasks, handlers, templates, files, and variables in a standard directory layout, so the same automation can be reused in many playbooks. In this lab you build the book's `motd` role, then a small `webserver` role with a handler, a template, a static file, and a dependency on a `common` role.
+
+*Book:* Chapter 15. Roles (15.1 to 15.5) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 50 minutes
+
+== Goals
+
+* Create a role scaffold with `ansible-galaxy role init`.
+* Use `defaults/` for values callers change and `vars/` for role constants.
+* Override role variables and see who wins.
+* Put handlers, templates, and files inside a role.
+* Order pre_tasks, roles, tasks, and post_tasks; call roles with `import_role` and `include_role`.
+* Declare role dependencies and understand `allow_duplicates`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab19 && cd ~/lab19
+ansible managed -m ansible.builtin.ping
+----
+
+Create a project `ansible.cfg`. It *replaces* `~/.ansible.cfg` entirely (book 6.1), so it repeats the connection settings and adds `roles_path`:
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+inventory = ~/.lab/inventory.ini
+private_key_file = ~/.ssh/id_ansible_ed25519
+interpreter_python = /usr/bin/python3
+host_key_checking = false
+roles_path = ./roles
+----
+
+== Exercise 1: The role scaffold
+
+[source,shell]
+----
+ansible-galaxy role init roles/motd
+tree roles
+----
+
+[source,text]
+----
+- Role roles/motd was created successfully
+roles
+└── motd
+    ├── defaults
+    │   └── main.yml
+    ├── handlers
+    │   └── main.yml
+    ├── meta
+    │   └── main.yml
+    ├── README.md
+    ├── tasks
+    │   └── main.yml
+    ├── tests
+    │   ├── inventory
+    │   └── test.yml
+    └── vars
+        └── main.yml
+----
+
+NOTE: Recent versions of `ansible-galaxy` no longer create the empty `files/` and `templates/` directories shown in the book. Create them when a role needs them: `mkdir -p roles/motd/templates`.
+
+== Exercise 2: The motd role
+
+Type the files of book section 15.2.
+
+.roles/motd/defaults/main.yml
+[source,yaml]
+----
+---
+# defaults file for motd
+motd_system_owner: student@example.com
+motd_extra_line: ""
+----
+
+.roles/motd/vars/main.yml
+[source,yaml]
+----
+---
+# vars file for motd (role constants)
+motd_path: /tmp/motd
+----
+
+.roles/motd/tasks/main.yml
+[source,yaml]
+----
+---
+# tasks file for motd
+- name: Deploy the motd file from the role template
+  ansible.builtin.template:
+    src: motd.j2
+    dest: "{{ motd_path }}"
+    mode: "0644"
+----
+
+.roles/motd/templates/motd.j2
+[source,jinja]
+----
+{{ ansible_managed }}
+This is {{ ansible_facts['hostname'] }}.
+Ask {{ motd_system_owner }} for access.
+{% if motd_extra_line | length > 0 %}
+{{ motd_extra_line }}
+{% endif %}
+----
+
+NOTE: The book's template prints `{{ system_owner }}`, but the default is named `motd_system_owner`. That template fails with an undefined variable. Use `motd_system_owner` everywhere: prefixing every role variable with the role name avoids collisions with variables from other roles.
+
+The role writes `/tmp/motd`, so it is safe to run on the managed nodes:
+
+.use-motd.yml
+[source,yaml]
+----
+---
+- name: Apply the motd role
+  hosts: managed
+  roles:
+    - role: motd
+      vars:
+        motd_system_owner: student@lab.example
+        motd_extra_line: Lab node managed by Ansible.
+  tasks:
+    - name: Show the rendered motd
+      ansible.builtin.command: "cat {{ motd_path }}"
+      register: motd_out
+      changed_when: false
+
+    - name: Print motd contents
+      ansible.builtin.debug:
+        var: motd_out.stdout_lines
+----
+
+[source,shell]
+----
+mkdir -p roles/motd/templates     # before you save motd.j2
+ansible-playbook use-motd.yml
+ansible-playbook use-motd.yml --limit node1 -e motd_system_owner=boss@lab.example
+----
+
+[source,text]
+----
+TASK [motd : Deploy the motd file from the role template] **********************
+changed: [node1]
+...
+    "motd_out.stdout_lines": [
+        "Ansible managed",
+        "This is node1.",
+        "Ask student@lab.example for access.",
+        "Lab node managed by Ansible."
+    ]
+----
+
+Task names from a role are prefixed with the role name (`motd : ...`). Notice that the play reads `motd_path`, a role variable, after the role ran.
+
+== Exercise 3: defaults versus vars
+
+Role defaults are the easiest values to override; role vars beat inventory and ordinary play vars. Extra vars (`-e`) still win over everything.
+
+.precedence.yml
+[source,yaml]
+----
+---
+- name: Who wins against role defaults and role vars
+  hosts: node1
+  vars:
+    motd_system_owner: play-vars@lab.example
+    motd_path: /tmp/motd-from-play
+  roles:
+    - role: motd
+  tasks:
+    - name: Show the values the role used
+      ansible.builtin.debug:
+        msg: "owner={{ motd_system_owner }} path={{ motd_path }}"
+----
+
+[source,shell]
+----
+ansible-playbook precedence.yml
+ansible-playbook precedence.yml -e motd_path=/tmp/motd-from-e
+----
+
+[source,text]
+----
+    "msg": "owner=play-vars@lab.example path=/tmp/motd"
+    "msg": "owner=play-vars@lab.example path=/tmp/motd-from-e"
+----
+
+Question: the play set both variables. Why did the play win for `motd_system_owner` but not for `motd_path`?
+
+== Exercise 4: A webserver role with a dependency
+
+Create two more roles and the directories the webserver role needs:
+
+[source,shell]
+----
+ansible-galaxy role init roles/common
+ansible-galaxy role init roles/webserver
+mkdir -p roles/webserver/templates roles/webserver/files
+----
+
+The `common` role does work every server needs:
+
+.roles/common/tasks/main.yml
+[source,yaml]
+----
+---
+- name: Write the lab marker file
+  ansible.builtin.copy:
+    dest: /etc/lab-role
+    content: "Configured by the common role\n"
+    mode: "0644"
+
+- name: Say which role runs
+  ansible.builtin.debug:
+    msg: "common role on {{ inventory_hostname }}"
+----
+
+The `webserver` role. Replace the generated `meta/main.yml` completely: `dependencies` makes `common` run before `webserver`.
+
+.roles/webserver/meta/main.yml
+[source,yaml]
+----
+---
+galaxy_info:
+  author: student
+  description: Small httpd role for the lab
+  license: MIT
+  min_ansible_version: "2.16"
+dependencies:
+  - role: common
+----
+
+.roles/webserver/defaults/main.yml
+[source,yaml]
+----
+---
+webserver_port: 80
+webserver_message: "Hello from the webserver role"
+----
+
+.roles/webserver/tasks/main.yml
+[source,yaml]
+----
+---
+- name: Install httpd
+  ansible.builtin.dnf:
+    name: httpd
+    state: present
+
+- name: Set the listen port
+  ansible.builtin.lineinfile:
+    path: /etc/httpd/conf/httpd.conf
+    regexp: '^Listen '
+    line: "Listen {{ webserver_port }}"
+  notify: Restart httpd
+
+- name: Deploy the home page
+  ansible.builtin.template:
+    src: index.html.j2
+    dest: /var/www/html/index.html
+    mode: "0644"
+
+- name: Deploy the health check page
+  ansible.builtin.copy:
+    src: health.html
+    dest: /var/www/html/health.html
+    mode: "0644"
+
+- name: Start httpd
+  ansible.builtin.service:
+    name: httpd
+    state: started
+    enabled: true
+----
+
+.roles/webserver/handlers/main.yml
+[source,yaml]
+----
+---
+- name: Restart httpd
+  ansible.builtin.service:
+    name: httpd
+    state: restarted
+----
+
+.roles/webserver/templates/index.html.j2
+[source,jinja]
+----
+<h1>{{ webserver_message }}</h1>
+<p>{{ ansible_facts['hostname'] }} listens on port {{ webserver_port }}</p>
+----
+
+.roles/webserver/files/health.html
+[source,text]
+----
+OK
+----
+
+`template` looks in the role's `templates/` and `copy` in its `files/`, so `src` is just the file name.
+
+== Exercise 5: Order of a play with roles
+
+Roles run after `pre_tasks` and before `tasks`. Handlers notified by roles and tasks run at the end of that section, so the play flushes them before it checks the page.
+
+.site.yml
+[source,yaml]
+----
+---
+- name: Deploy the web servers
+  hosts: managed
+  become: true
+  pre_tasks:
+    - name: Pre-task
+      ansible.builtin.debug:
+        msg: "pre_tasks run first"
+  roles:
+    - role: webserver
+      vars:
+        webserver_message: "Welcome to the lab"
+  tasks:
+    - name: Restart httpd now if the role changed its port
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the home page
+      ansible.builtin.uri:
+        url: "http://localhost:{{ webserver_port }}/"
+        return_content: true
+      register: page
+
+    - name: Show the home page
+      ansible.builtin.debug:
+        msg: "{{ page.content }}"
+  post_tasks:
+    - name: Post-task
+      ansible.builtin.debug:
+        msg: "post_tasks run last"
+----
+
+[source,shell]
+----
+ansible-playbook site.yml
+ansible-playbook site.yml --limit node2 -e webserver_port=8080
+ansible-playbook site.yml --limit node2
+----
+
+[source,text]
+----
+TASK [Pre-task] ****************************************************************
+TASK [common : Write the lab marker file] **************************************
+TASK [common : Say which role runs] ********************************************
+TASK [webserver : Install httpd] ***********************************************
+...
+RUNNING HANDLER [webserver : Restart httpd] ************************************
+TASK [Check the home page] *****************************************************
+TASK [Show the home page] ******************************************************
+    "msg": "<h1>Welcome to the lab</h1>\n<p>node2 listens on port 8080</p>\n"
+TASK [Post-task] ***************************************************************
+----
+
+.Check your work
+* Which role ran first, and where did you declare that?
+* Comment out the `flush_handlers` task and repeat the 8080 run. Why does the page check fail? (Run once more without `-e` to go back to port 80.)
+
+== Exercise 6: import_role, include_role, and duplicates
+
+`import_role` is static, like `import_tasks`. `include_role` is dynamic, like `include_tasks`, so it accepts `when` and `loop`.
+
+.dynamic.yml
+[source,yaml]
+----
+---
+- name: Call roles from the task list
+  hosts: node1
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Import the motd role statically
+      ansible.builtin.import_role:
+        name: motd
+
+    - name: Include the motd role at runtime
+      ansible.builtin.include_role:
+        name: motd
+      vars:
+        motd_extra_line: "Included at runtime"
+      when: configure_motd | default(true) | bool
+
+    - name: Run the common role twice
+      ansible.builtin.include_role:
+        name: common
+      loop:
+        - first
+        - second
+----
+
+[source,shell]
+----
+ansible-playbook dynamic.yml
+ansible-playbook dynamic.yml --list-tasks
+ansible-playbook dynamic.yml -e configure_motd=false
+----
+
+[source,text]
+----
+  play #1 (node1): Call roles from the task list	TAGS: []
+    tasks:
+      motd : Deploy the motd file from the role template	TAGS: []
+      Include the motd role at runtime	TAGS: []
+      Run the common role twice	TAGS: []
+----
+
+`--list-tasks` sees inside the imported role but not inside the included ones.
+
+A role listed twice under `roles:` runs only once per play, unless its `meta/main.yml` sets `allow_duplicates: true`:
+
+.twice.yml
+[source,yaml]
+----
+---
+- name: A role listed twice
+  hosts: node1
+  become: true
+  gather_facts: false
+  roles:
+    - role: common
+    - role: common
+----
+
+[source,shell]
+----
+ansible-playbook twice.yml                          # common runs once
+echo 'allow_duplicates: true' >> roles/common/meta/main.yml
+ansible-playbook twice.yml                          # common runs twice
+----
+
+== Exercise 7: Ansible Galaxy (read only)
+
+Ansible Galaxy hosts community roles. With Internet access you could search and install them, and pin versions in a `requirements.yml` file. This lab does not need them; read the commands and the file format, and check what is installed:
+
+[source,shell]
+----
+ansible-galaxy role list
+# Optional, needs Internet access:
+#   ansible-galaxy role search apache
+#   ansible-galaxy role install -r requirements.yml
+----
+
+.requirements.yml
+[source,yaml]
+----
+roles:
+  - name: geerlingguy.firewall
+  - name: geerlingguy.apache
+    version: 4.1.0
+----
+
+== Challenge
+
+. Add a `webserver_packages` list to the webserver defaults (for example `httpd` and `mod_ssl`) and install it in one task.
+. Move the `Check the home page` task into the role as a second tasks file `tasks/verify.yml`, and call it from `tasks/main.yml` with `ansible.builtin.import_tasks`.
+. Run `ansible-lint roles/` and fix the findings in the generated `meta/main.yml` files.
+. Give the `common` role a default `common_marker_text` and pass a different value through the dependency in `roles/webserver/meta/main.yml`.
+
+== Clean up
+
+[source,shell]
+----
+nodectl reset
+----
+
+== What you practiced
+
+* `ansible-galaxy role init` and the role directory layout.
+* Role `defaults/` versus `vars/`, and overriding them from the play and with `-e`.
+* Handlers, templates, and static files inside a role.
+* pre_tasks, roles, tasks, post_tasks, and flushing role handlers.
+* `import_role`, `include_role` with `when` and `loop`, dependencies, and `allow_duplicates`.
+* Reading `requirements.yml` and the Galaxy commands.

@@ -1,0 +1,425 @@
+= Lab 24: Capstone: A Multi-Distribution Web Service
+:toc:
+:icons: font
+
+This capstone puts the whole book together. You build one project that deploys a small web service to four different Linux distributions: Fedora, CentOS Stream, Ubuntu, and openSUSE. You get the requirements, the project skeleton, and the key snippets. Writing the rest is up to you. When you finish, one command configures all four nodes, a second run changes nothing, and `ansible-lint` reports no failures.
+
+*Book:* Chapters 4-20 (inventories, configuration, playbooks, variables, facts, handlers, conditionals and loops, Vault, templates, roles, filters, performance) +
+*Environment:* mixed (fedora, centos, ubuntu, opensuse) +
+*Time:* about 2-3 hours
+
+== Goals
+
+* Organize a real project: `ansible.cfg`, inventory, `group_vars`, `host_vars`, roles.
+* Handle distribution differences with facts, `include_vars`, and conditionals.
+* Protect a secret with Ansible Vault and use it without printing it.
+* Use templates, handlers, tags, `pre_tasks`, and `post_tasks`.
+* Prove the result: `--syntax-check`, `ansible-lint`, `--check --diff`, idempotence, and an HTTP check.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start mixed
+nodectl status
+mkdir -p ~/lab24 && cd ~/lab24
+ansible managed -m ansible.builtin.ping
+ansible managed -m ansible.builtin.setup -a 'filter=ansible_os_family'
+----
+
+[source,text]
+----
+fedora | SUCCESS => { "ansible_facts": { "ansible_os_family": "RedHat" } ...
+centos | SUCCESS => { "ansible_facts": { "ansible_os_family": "RedHat" } ...
+ubuntu | SUCCESS => { "ansible_facts": { "ansible_os_family": "Debian" } ...
+opensuse | SUCCESS => { "ansible_facts": { "ansible_os_family": "Suse" } ...
+----
+
+Keep that last output in mind: the whole project is driven by `ansible_os_family`.
+
+== The requirements
+
+[cols="1,6",options="header"]
+|===
+|ID |Requirement
+|R1 |A project `ansible.cfg` that uses the project inventory, the lab SSH key, `roles_path = roles`, and a vault password file.
+|R2 |Your own `inventory.ini` with groups `redhat`, `debian`, and `suse`, and a parent group `web` that contains all three. `ansible_user=student` is set once, for `web`.
+|R3 |Shared settings in `group_vars/all/main.yml`. A host-specific value in `host_vars/ubuntu.yml`.
+|R4 |The password hash of an admin user `webadmin` lives *only* in a vaulted file, `group_vars/all/vault.yml`, and is never printed.
+|R5 |A `common` role: refreshes the apt cache on Debian, installs `tree` and an editor (package names per family), creates the users in a list with a loop, creates `webadmin` with the vaulted hash, and deploys `/etc/motd` from a template.
+|R6 |A `web` role: installs and starts the right Apache for each family, deploys `index.html` from a template, and restarts Apache through a handler *only* when the page changes.
+|R7 |`site.yml`: a `pre_tasks` assert that stops unsupported families, the two roles with tags, and a `post_tasks` HTTP check run from the control node.
+|R8 |`ansible-playbook site.yml` succeeds on all four nodes. A second run reports `changed=0` everywhere.
+|R9 |`ansible-lint` reports `Passed: 0 failure(s), 0 warning(s)`.
+|R10 |`--tags content` with `--check --diff` shows exactly what a template change would do.
+|===
+
+== Step 1: Project skeleton and configuration
+
+Create this layout. `ansible-galaxy role init` creates the role directories for you; delete the parts you do not use (`files/`, `tests/`, `README.md`, empty `vars/main.yml`).
+
+[source,text]
+----
+lab24/
+├── ansible.cfg
+├── inventory.ini
+├── site.yml
+├── group_vars/
+│   └── all/
+│       ├── main.yml
+│       └── vault.yml        (encrypted)
+├── host_vars/
+│   └── ubuntu.yml
+└── roles/
+    ├── common/   defaults/ meta/ tasks/ templates/
+    └── web/      defaults/ handlers/ meta/ tasks/ templates/ vars/
+----
+
+[source,shell]
+----
+mkdir -p group_vars/all host_vars roles
+ansible-galaxy role init roles/common
+ansible-galaxy role init roles/web
+----
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+# A project ansible.cfg replaces ~/.ansible.cfg: repeat what this project needs.
+inventory = inventory.ini
+private_key_file = ~/.ssh/id_ansible_ed25519
+interpreter_python = /usr/bin/python3
+host_key_checking = false
+roles_path = roles
+vault_password_file = ~/.vault-pass-lab24
+----
+
+IMPORTANT: This file *replaces* `~/.ansible.cfg` (Book 6.1). Without `private_key_file` your SSH logins fail.
+
+Create the vault password file *before* you run anything, or every command warns that it is missing. Keep it out of the project directory and never commit it:
+
+[source,shell]
+----
+echo 'pick-your-own-vault-password' > ~/.vault-pass-lab24
+chmod 600 ~/.vault-pass-lab24
+ansible --version | grep 'config file'
+----
+
+== Step 2: Inventory
+
+Here is the start of the inventory. Complete it to meet R2 (use the addresses from `nodectl status`).
+
+.inventory.ini (start)
+[source,ini]
+----
+[redhat]
+fedora ansible_host=10.8.0.71
+centos ansible_host=10.8.0.72
+
+[debian]
+...
+----
+
+[source,shell]
+----
+ansible-inventory --graph
+ansible web -m ansible.builtin.ping
+----
+
+[source,text]
+----
+@all:
+  |--@ungrouped:
+  |--@web:
+  |  |--@redhat:
+  |  |  |--fedora
+  |  |  |--centos
+  |  |--@debian:
+  |  |  |--ubuntu
+  |  |--@suse:
+  |  |  |--opensuse
+----
+
+== Step 3: Variables and the vaulted secret
+
+.group_vars/all/main.yml
+[source,yaml]
+----
+---
+site_name: Lab 24 Web Service
+site_owner: student@example.com
+admin_user: webadmin
+admin_password_hash: "{{ vault_admin_password_hash }}"
+team_users:
+  - name: alice
+    comment: Alice Web
+  - name: bob
+    comment: Bob Web
+supported_os_families:
+  - RedHat
+  - Debian
+  - Suse
+----
+
+`admin_password_hash` points to `vault_admin_password_hash`. That way everyone can see _which_ variables exist, but only the vault holds the value (Book 13.3). Create a SHA-512 hash and put it in the vault:
+
+[source,shell]
+----
+openssl passwd -6 'Capstone123'
+ansible-vault create group_vars/all/vault.yml
+----
+
+Inside the editor, type (paste your own hash):
+
+[source,yaml]
+----
+---
+vault_admin_password_hash: "$6$....your hash...."
+----
+
+[source,shell]
+----
+head -1 group_vars/all/vault.yml
+ansible-vault view group_vars/all/vault.yml
+ansible web -m ansible.builtin.debug -a 'var=admin_password_hash' --limit fedora
+----
+
+The first command prints `$ANSIBLE_VAULT;1.1;AES256`. Ansible decrypts the file automatically because `vault_password_file` is set.
+
+.host_vars/ubuntu.yml
+[source,yaml]
+----
+---
+web_banner: "Served by the Debian family"
+----
+
+`web_banner` gets a default in the `web` role. The host variable for `ubuntu` must win (Book 9.4: inventory host variables beat role defaults).
+
+== Step 4: The common role
+
+Give the package names per family as a role default, so a caller can change them:
+
+.roles/common/defaults/main.yml
+[source,yaml]
+----
+---
+common_packages_by_family:
+  RedHat: [tree, vim-enhanced]
+  Debian: [tree, vim]
+  Suse: [tree, vim]
+----
+
+The first two tasks of `roles/common/tasks/main.yml`:
+
+[source,yaml]
+----
+- name: Refresh the apt cache (Ubuntu nodes start with an empty cache)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Install the common packages for this family
+  ansible.builtin.package:
+    name: "{{ common_packages_by_family[ansible_facts['os_family']] }}"
+    state: present
+----
+
+Write the rest yourself:
+
+* Create every user in `team_users` with one looped `ansible.builtin.user` task. Use `loop_control: label:` so only the name is printed.
+* Create `admin_user` with `password: "{{ admin_password_hash }}"`. Add `no_log: true` so the hash never reaches the screen or a log.
+* Deploy `templates/motd.j2` to `/etc/motd` (owner root, mode `0644`). The rendered file must show `ansible_managed`, `site_name`, the host name, the distribution and version, the OS family, and `site_owner`, for example:
+
+[source,text]
+----
+Ansible managed
+Lab 24 Web Service - opensuse
+openSUSE Leap 16.0 (Suse family)
+Contact: student@example.com
+----
+
+The play runs with `become: true`, so the role does not need its own `become`.
+
+== Step 5: The web role
+
+The package, service, and document root differ by family:
+
+[cols="1,1,1,2",options="header"]
+|===
+|Family |Package |Service |Document root
+|RedHat |`httpd` |`httpd` |`/var/www/html`
+|Debian |`apache2` |`apache2` |`/var/www/html`
+|Suse |`apache2` |`apache2` |`/srv/www/htdocs`
+|===
+
+Put each row in its own file under `roles/web/vars/`, named after the family:
+
+.roles/web/vars/Suse.yml
+[source,yaml]
+----
+---
+web_package: apache2
+web_service: apache2
+web_docroot: /srv/www/htdocs
+----
+
+Create `RedHat.yml` and `Debian.yml` the same way. The first task of the role loads the right file. The `always` tag keeps it running when you select other tags:
+
+[source,yaml]
+----
+- name: Load the variables for this OS family
+  ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
+  tags: always
+----
+
+.roles/web/handlers/main.yml
+[source,yaml]
+----
+---
+- name: Restart web server
+  ansible.builtin.service:
+    name: "{{ web_service }}"
+    state: restarted
+----
+
+Write the rest yourself:
+
+* `defaults/main.yml`: `web_banner: "Deployed with Ansible"`.
+* Install `web_package` (tag `packages`).
+* Deploy `templates/index.html.j2` to `{{ web_docroot }}/index.html`, notify `Restart web server` (tag `content`). The page must contain `site_name`, the inventory host name, its IPv4 address (`ansible_facts['default_ipv4']['address']`), the distribution and version, `web_package`, and `web_banner`.
+* Start and enable `web_service` (tag `service`).
+
+TIP: `ansible-lint` requires role variables to start with the role name (`var-naming[no-role-prefix]`). That is why the variable is `web_banner`, not `banner`.
+
+== Step 6: site.yml
+
+Complete the skeleton:
+
+.site.yml (skeleton)
+[source,yaml]
+----
+---
+- name: Deploy the multi-distribution web service
+  hosts: web
+  become: true
+  pre_tasks:
+    - name: Stop on unsupported distributions
+      ansible.builtin.assert:
+        that: ansible_facts['os_family'] in supported_os_families
+        fail_msg: "{{ ansible_facts['distribution'] }} is not supported"
+      tags: always
+
+  roles:
+    # the common role, tag common
+    # the web role, tag web
+
+  post_tasks:
+    - name: Check the home page from the control node
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}/"
+        return_content: true
+      register: site_page
+      delegate_to: localhost
+      become: false
+      failed_when: site_name not in site_page.content
+      tags: always
+----
+
+The HTTP check runs on the control node (`delegate_to: localhost`), the way a user would reach the site. `become: false` is needed because nothing on the control node needs root.
+
+== Step 7: Validate, run, and prove it
+
+[source,shell]
+----
+ansible-playbook site.yml --syntax-check
+ansible-lint
+ansible-playbook site.yml
+ansible-playbook site.yml
+for h in fedora centos ubuntu opensuse; do curl -s http://$h/ | grep -E 'Host|server'; done
+----
+
+[source,text]
+----
+PLAY RECAP *********************************************************************
+centos                     : ok=11   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0
+fedora                     : ok=11   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0
+opensuse                   : ok=11   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0
+ubuntu                     : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+    <p>Host: fedora (10.8.0.71)</p>
+    <p>Web server: httpd</p>
+...
+    <p>Host: opensuse (10.8.0.74)</p>
+    <p>Web server: apache2</p>
+----
+
+The first run takes a few minutes (package installs) and reports changes. The recap above is the *second* run: R8 requires `changed=0`.
+
+NOTE: `ansible-galaxy role init` writes a sample `meta/main.yml` that `ansible-lint` rejects (`meta-incorrect`, `schema[meta]`, `yaml[comments]`). Replace it with real values: `author`, `description`, `license`, `min_ansible_version` *as a quoted string* such as `"2.16"`, and `dependencies: []`. Delete the `#SPDX...` comment lines from any generated file you keep.
+
+Now prove R10. Change `web_banner` in `roles/web/defaults/main.yml`, then preview the change without applying it:
+
+[source,shell]
+----
+ansible-playbook site.yml --check --diff --tags content
+----
+
+[source,text]
+----
+-    <p>Deployed with Ansible</p>
++    <p>Deployed with Ansible today</p>
+...
+RUNNING HANDLER [web : Restart web server] *************************************
+centos   : ok=5    changed=2 ...
+fedora   : ok=5    changed=2 ...
+opensuse : ok=5    changed=2 ...
+ubuntu   : ok=4    changed=0 ...
+----
+
+.Questions
+* Why does `ubuntu` show no difference?
+* Why do `include_vars` and the assert still run although you selected only `content`?
+* Run the change for real. Which nodes restart Apache?
+
+WARNING: Run `--check` only after the first real run. On a node where Apache was never installed, check mode cannot start a service that does not exist yet, and the service task (and the handler) fail. That is a limit of check mode, not a bug in your role.
+
+== Rubric
+
+[cols="4,1",options="header"]
+|===
+|Check |Points
+|R1-R3: `ansible.cfg`, inventory graph, group and host variables as specified |15
+|R4: hash only in the vaulted file, `no_log` on the task, `webadmin` can log in (`echo Capstone123 \| su webadmin -c whoami`) |15
+|R5: `common` role complete, `/etc/motd` correct on all four nodes |15
+|R6: `web` role serves the correct page on all four nodes; handler only on change |20
+|R7: `pre_tasks` assert, tagged roles, `post_tasks` HTTP check |10
+|R8: second run `changed=0` everywhere |10
+|R9: `ansible-lint` passes |10
+|R10: `--check --diff --tags content` shows the template change |5
+|===
+
+== Challenge
+
+. Pretend Suse is no longer supported: run `ansible-playbook site.yml --tags never -e '{"supported_os_families": ["RedHat", "Debian"]}'`. Explain why only tasks tagged `always` ran, and why only `opensuse` failed.
+. Add an `about.html` page rendered from a list variable `site_team` with a `{% for %}` loop, deployed by the same handler logic.
+. Roll out a template change with `serial: 1` and `max_fail_percentage: 0`, and break one node on purpose to see the rollout stop.
+. Add `callbacks_enabled = ansible.posix.profile_tasks` and find the slowest task of a first run on a reset lab (`nodectl reset`).
+
+== Clean up
+
+[source,shell]
+----
+nodectl reset
+----
+
+Keep `~/lab24`: it is a good reference project. Do not commit `~/.vault-pass-lab24`.
+
+== What you practiced
+
+* A complete project layout with `ansible.cfg`, inventory groups, `group_vars`, and `host_vars`.
+* Ansible Vault with a password file, the `vault_` naming convention, and `no_log`.
+* Roles with defaults, per-family `vars` files, templates, and handlers.
+* Facts-driven differences between RedHat, Debian, and Suse families.
+* Tags, `pre_tasks`, `post_tasks`, `delegate_to: localhost`, and `uri`.
+* Proving quality with `--syntax-check`, `ansible-lint`, `--check --diff`, and idempotence.

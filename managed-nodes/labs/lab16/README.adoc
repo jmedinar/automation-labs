@@ -1,0 +1,428 @@
+= Lab 16: Conditionals and Loops
+:toc:
+:icons: font
+
+Real fleets mix distributions, so one playbook must make decisions: `when` decides whether a task runs, and `loop` runs one task for many items. You use the `mixed` environment, one node per distribution, so the conditions have something real to decide.
+
+*Book:* Chapter 12. Conditionals and loops (12.1 and 12.2) +
+*Environment:* mixed (fedora, centos, ubuntu, opensuse) +
+*Time:* about 50 minutes
+
+== Goals
+
+* Write `when` conditions with booleans, defined tests, comparisons, and Python methods.
+* Decide on facts (`distribution`, `os_family`) and on registered results.
+* Combine conditions on one line, as a list, and as a folded block.
+* Install and start a web server on four different distributions with one playbook.
+* Loop over lists, lists of dictionaries, registered results, and dictionaries.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start mixed
+nodectl status
+mkdir -p ~/lab16 && cd ~/lab16
+ansible managed -m ansible.builtin.ping
+----
+
+The four nodes `fedora`, `centos`, `ubuntu`, and `opensuse` answer `pong`.
+
+Remember: `when` is already a Jinja2 expression. Write variable names without `{{ }}`.
+
+== Exercise 1: when basics
+
+This play runs on the control node, so you can focus on the syntax. The table of operators in book section 12.1.5 is all here.
+
+.when-basics.yml
+[source,yaml]
+----
+---
+- name: Practice when conditions
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    run_my_task: false
+    my_service: httpd
+    install_it: true
+    min_memory: 512
+    software_version: "4.6.1"
+  tasks:
+    - name: Boolean condition (skipped while run_my_task is false)
+      ansible.builtin.debug:
+        msg: "run_my_task is true"
+      when: run_my_task | bool
+
+    - name: Defined variable and a boolean together
+      ansible.builtin.debug:
+        msg: "Would install {{ my_service }}"
+      when: my_service is defined and install_it | bool
+
+    - name: A variable that is missing
+      ansible.builtin.debug:
+        msg: "max_memory is not set"
+      when: max_memory is not defined
+
+    - name: Number comparison
+      ansible.builtin.debug:
+        msg: "min_memory is at least 512"
+      when: min_memory | int >= 512
+
+    - name: Python method in a condition
+      ansible.builtin.debug:
+        msg: "Software version starts with 4"
+      when: software_version.split('.')[0] == '4'
+----
+
+[source,shell]
+----
+ansible-playbook when-basics.yml
+ansible-playbook when-basics.yml -e run_my_task=true -e min_memory=256
+----
+
+[source,text]
+----
+TASK [Boolean condition (skipped while run_my_task is false)] ******************
+skipping: [localhost]
+TASK [Defined variable and a boolean together] *********************************
+ok: [localhost] => {
+    "msg": "Would install httpd"
+}
+...
+----
+
+.Check your work
+* In the second run, which task now runs and which one is skipped?
+* `-e` always passes strings: `run_my_task=true` arrives as the text `"true"`. That is why the playbook converts with `| bool` and `| int`. Remove `| bool` from the first task and run `ansible-playbook when-basics.yml -e run_my_task=true`. Read the error: conditionals must have a boolean result. Put `| bool` back.
+
+== Exercise 2: Facts, combined conditions, and registered results
+
+.when-facts.yml
+[source,yaml]
+----
+---
+- name: Conditions on facts and registered results
+  hosts: managed
+  gather_facts: true
+  vars:
+    supported_distros:
+      - Fedora
+      - CentOS
+      - Ubuntu
+  tasks:
+    - name: Report supported distributions
+      ansible.builtin.debug:
+        msg: "{{ ansible_facts['distribution'] }} is supported"
+      when: ansible_facts['distribution'] in supported_distros
+
+    - name: Report unsupported distributions
+      ansible.builtin.debug:
+        msg: "{{ ansible_facts['distribution'] }} is NOT supported"
+      when: ansible_facts['distribution'] not in supported_distros
+
+    - name: One line with or
+      ansible.builtin.debug:
+        msg: "Fedora or CentOS"
+      when: ansible_facts['distribution'] == "Fedora" or ansible_facts['distribution'] == "CentOS"
+
+    - name: A list means and
+      ansible.builtin.debug:
+        msg: "Red Hat family, version 10 or newer"
+      when:
+        - ansible_facts['os_family'] == "RedHat"
+        - ansible_facts['distribution_major_version'] | int >= 10
+
+    - name: Folded block with parentheses
+      ansible.builtin.debug:
+        msg: "Ubuntu 24 or any openSUSE"
+      when: >
+        (ansible_facts['distribution'] == "Ubuntu"
+         and ansible_facts['distribution_major_version'] == "24")
+        or
+        ansible_facts['os_family'] == "Suse"
+
+    - name: Look for the sudo binary
+      ansible.builtin.command: which sudo
+      register: sudo_path
+      changed_when: false
+      failed_when: false
+
+    - name: Use the registered result
+      ansible.builtin.debug:
+        msg: "sudo lives in {{ sudo_path.stdout }}"
+      when: sudo_path.rc == 0
+----
+
+[source,shell]
+----
+ansible-playbook when-facts.yml
+----
+
+[source,text]
+----
+TASK [Report supported distributions] ******************************************
+ok: [fedora] => { "msg": "Fedora is supported" }
+ok: [centos] => { "msg": "CentOS is supported" }
+ok: [ubuntu] => { "msg": "Ubuntu is supported" }
+skipping: [opensuse]
+TASK [Report unsupported distributions] ****************************************
+ok: [opensuse] => { "msg": "openSUSE Leap is NOT supported" }
+...
+----
+
+.Check your work
+* Print the exact values the conditions use: `ansible managed -m ansible.builtin.setup -a 'filter=ansible_distribution*'` and `-a 'filter=ansible_os_family'`.
+* Why is `| int` needed before `>= 10`?
+
+== Exercise 3: One web server playbook for four distributions
+
+Package and service names differ: the Red Hat family uses `httpd` with dnf, Debian and SUSE use `apache2` with apt and zypper. The Ubuntu nodes start with an empty package cache, so the apt task sets `update_cache: true`.
+
+.webserver.yml
+[source,yaml]
+----
+---
+- name: Install a web server on every distribution
+  hosts: managed
+  become: true
+  tasks:
+    - name: Install httpd on the Red Hat family
+      ansible.builtin.dnf:
+        name: httpd
+        state: present
+      when: ansible_facts['os_family'] == "RedHat"
+
+    - name: Install apache2 on the Debian family
+      ansible.builtin.apt:
+        name: apache2
+        state: present
+        update_cache: true
+      when: ansible_facts['os_family'] == "Debian"
+
+    - name: Install apache2 on the SUSE family
+      community.general.zypper:
+        name: apache2
+        state: present
+      when: ansible_facts['os_family'] == "Suse"
+
+    - name: Choose the service name
+      ansible.builtin.set_fact:
+        web_service: "{{ 'httpd' if ansible_facts['os_family'] == 'RedHat' else 'apache2' }}"
+
+    - name: Start and enable the web server
+      ansible.builtin.service:
+        name: "{{ web_service }}"
+        state: started
+        enabled: true
+
+    - name: Check the service
+      ansible.builtin.command: systemctl is-active {{ web_service }}
+      register: web_state
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ ansible_facts['distribution'] }} ({{ ansible_facts['os_family'] }}) runs {{ web_service }}: {{ web_state.stdout }}"
+----
+
+[source,shell]
+----
+ansible-playbook webserver.yml      # takes a few minutes: packages are installed
+ansible-playbook webserver.yml      # second run: changed=0
+----
+
+[source,text]
+----
+    "msg": "Fedora (RedHat) runs httpd: active"
+    "msg": "CentOS (RedHat) runs httpd: active"
+    "msg": "Ubuntu (Debian) runs apache2: active"
+    "msg": "openSUSE Leap (Suse) runs apache2: active"
+...
+fedora   : ok=6    changed=0    unreachable=0    failed=0    skipped=2 ...
+----
+
+Question: every host shows `skipped=2`. Which two tasks did each host skip?
+
+== Exercise 4: Loops
+
+`loop` runs a task once per item, and the current item is `item`. Registering a looped task gives a `results` list with one entry per item. `loop_control: label` keeps the output short, and `dict2items` turns a dictionary into a list you can loop over.
+
+.loops.yml
+[source,yaml]
+----
+---
+- name: Loop examples
+  hosts: managed
+  become: true
+  vars:
+    lab_groups:
+      - developers
+      - auditors
+    lab_users:
+      - name: jane
+        groups: developers
+        shell: /bin/bash
+      - name: joe
+        groups: auditors
+        shell: /bin/sh
+    lab_ports:
+      http: 80
+      https: 443
+      ssh: 22
+  tasks:
+    - name: Create directories from a simple list
+      ansible.builtin.file:
+        path: "/opt/lab16/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - data
+        - logs
+        - backup
+
+    - name: Create groups from a variable
+      ansible.builtin.group:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ lab_groups }}"
+
+    - name: Create users from a list of dictionaries
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        groups: "{{ item.groups }}"
+        shell: "{{ item.shell }}"
+        state: present
+      loop: "{{ lab_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Read each user's entry
+      ansible.builtin.command: "id {{ item.name }}"
+      loop: "{{ lab_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: id_results
+      changed_when: false
+
+    - name: Show each registered loop result
+      ansible.builtin.debug:
+        msg: "{{ item.stdout }}"
+      loop: "{{ id_results.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Loop over a dictionary
+      ansible.builtin.debug:
+        msg: "{{ item.key }} uses port {{ item.value }}"
+      loop: "{{ lab_ports | dict2items }}"
+      run_once: true
+
+    - name: Loop with a condition (skip the loopback interface)
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} has interface {{ item }}"
+      loop: "{{ ansible_facts['interfaces'] }}"
+      when: item != "lo"
+----
+
+[source,shell]
+----
+ansible-playbook loops.yml
+----
+
+[source,text]
+----
+TASK [Show each registered loop result] ****************************************
+ok: [fedora] => (item=jane) => {
+    "msg": "uid=1001(jane) gid=1003(jane) groups=1003(jane),1001(developers)"
+}
+...
+TASK [Loop over a dictionary] **************************************************
+ok: [fedora] => (item={'key': 'http', 'value': 80}) => {
+    "msg": "http uses port 80"
+}
+...
+TASK [Loop with a condition (skip the loopback interface)] *********************
+skipping: [fedora] => (item=lo)
+ok: [fedora] => (item=eth0) => {
+    "msg": "fedora has interface eth0"
+}
+----
+
+.Check your work
+* `when` is evaluated once per item. How can you tell from the output?
+* Add `- name: Show the whole register` with `ansible.builtin.debug: var: id_results` and find `item`, `stdout`, and `rc` in one of the results.
+* Remove `loop_control` from the users task and compare the output.
+
+== Challenge
+
+. Add a task to `webserver.yml` that writes `/var/www/html/index.html` with the text `Hello from <distribution>` on every node. (Hint: the path is the same on all four; `ansible.builtin.copy` with `content:` works.) Check it with `ansible managed -m ansible.builtin.uri -a 'url=http://localhost/ return_content=true'`.
+. Replace the three install tasks with one `ansible.builtin.package` task whose `name` comes from a dictionary keyed by `os_family`.
+. Add a third user with `groups: developers,auditors` and make the users task skip any user whose name starts with `j` by using a Python method in `when`.
+. Write a task that prints `low memory` only on nodes where `ansible_facts['memtotal_mb']` is under a value you pass with `-e`.
+
+== Clean up
+
+Type this playbook to remove what you installed, or simply run `nodectl reset`.
+
+.cleanup.yml
+[source,yaml]
+----
+---
+- name: Remove what lab16 created
+  hosts: managed
+  become: true
+  tasks:
+    - name: Remove the lab users
+      ansible.builtin.user:
+        name: "{{ item }}"
+        state: absent
+        remove: true
+      loop:
+        - jane
+        - joe
+
+    - name: Remove the lab groups
+      ansible.builtin.group:
+        name: "{{ item }}"
+        state: absent
+      loop:
+        - developers
+        - auditors
+
+    - name: Remove the lab directory
+      ansible.builtin.file:
+        path: /opt/lab16
+        state: absent
+
+    - name: Remove httpd from the Red Hat family
+      ansible.builtin.dnf:
+        name: httpd
+        state: absent
+      when: ansible_facts['os_family'] == "RedHat"
+
+    - name: Remove apache2 from the Debian family
+      ansible.builtin.apt:
+        name: apache2
+        state: absent
+      when: ansible_facts['os_family'] == "Debian"
+
+    - name: Remove apache2 from the SUSE family
+      community.general.zypper:
+        name: apache2
+        state: absent
+      when: ansible_facts['os_family'] == "Suse"
+----
+
+[source,shell]
+----
+ansible-playbook cleanup.yml
+----
+
+== What you practiced
+
+* `when` with booleans, `is defined`, comparisons, `in`, and Python methods.
+* Conditions on facts and on registered results; `and`, `or`, lists, and folded blocks.
+* One playbook that handles the Red Hat, Debian, and SUSE families.
+* `loop` over lists, lists of dictionaries, registered `results`, and `dict2items`.
+* `loop_control: label` and `when` evaluated per item.

@@ -27,18 +27,69 @@ nodectl stop all            # stop the nodes; changes are kept
 nodectl reset               # destroy and recreate the active lab: clean nodes
 nodectl destroy all         # delete every node
 nodectl console node1       # root shell without SSH (rescue a broken node)
+nodectl readme lab3         # show the exercises of a lab
 nodectl update              # download new labs and nodectl from this repo
-nodectl build               # rebuild the node image after a Containerfile change
+nodectl images              # node images and when they were built
+nodectl build [os|all]      # rebuild node images after a Containerfile change
 nodectl help                # show all commands
 ----
 
-Only one lab runs at a time. `nodectl start <lab>` copies that lab's `inventory.ini` to `~/.lab/inventory.ini` (keeping a `.bak` copy if the student had edited it) and writes the node names to `/etc/hosts`. The inventories are static files on purpose: students read a real inventory instead of a dynamic one.
+Only one lab runs at a time. `nodectl start <lab>` copies that lab's `inventory.ini` to `~/.lab/inventory.ini` (keeping a `.bak` copy if the student had edited it) and writes the node names and addresses from `compose.yml` to `/etc/hosts`. The inventories are static files on purpose: students read a real inventory instead of a dynamic one. A lab without `inventory.ini` (lab3, where students write it) gets a comment-only placeholder, so Ansible never targets the nodes of the previous lab.
+
+=== Node images
+
+Each distribution has a Containerfile in `managed-nodes/images/<os>/`, built on the control node as `localhost/lab-node-<os>:latest`. Every image runs systemd and sshd, has Python 3, and has the `student` account with passwordless sudo, the password `student`, and the student's lab key.
+
+[cols="1,2,2",options="header"]
+|===
+| Image | Base image | Notes
+| `lab-node-fedora` | `registry.fedoraproject.org/fedora:latest` |
+| `lab-node-centos` | `quay.io/centos/centos:stream10` |
+| `lab-node-ubuntu` | `docker.io/library/ubuntu:24.04` | Starts with an empty apt cache (`update_cache: true`).
+| `lab-node-opensuse` | `registry.opensuse.org/opensuse/leap:16.0` |
+|===
+
+The setup playbook pulls the base images as root and builds all four images, so labs start without downloads. `LAB_SSH_KEY: absent` in a node's `environment:` removes the baked-in key at boot (lab2 teaches key setup with it). After changing a Containerfile, run `nodectl update`, then `nodectl build <os>`, then `nodectl reset`.
+
+=== Labs
+
+Every lab has a `README.adoc` with the exercises (`nodectl readme <lab>`). Labs with their own `compose.yml` start their own nodes. The others reuse a shared environment: `general` (node1-node4, Fedora) or `mixed` (one node per distribution).
+
+[cols="1,3,2",options="header"]
+|===
+| Lab | Topic (book chapter) | Environment
+| lab1 | Installing Ansible (2) | lab1: fedora, ubuntu, opensuse
+| lab2 | Ansible connectivity (3.8) | lab2: server1 without the lab key
+| lab3 | Inventories (5) | lab3: 13 nodes, no inventory
+| lab4 | Ansible configuration file (6) | lab4: node1
+| lab5 | Architecture and command-line tools (3) | general
+| lab6 | Ad hoc commands (4.2) | general
+| lab7 | First playbook and desired state (4.1) | general
+| lab8 | Targeting: host patterns and `--limit` (5.3, 7) | general
+| lab9 | Playbook structure and validation (8.1, 8.4) | general
+| lab10 | Privilege escalation and behavior directives (8.2) | general
+| lab11 | Project layout, imports and includes (8.3) | general
+| lab12 | Variables and precedence (9.1-9.4) | general
+| lab13 | Registered results, lookups and environment (9.5-9.7) | general
+| lab14 | Facts (10) | mixed
+| lab15 | Handlers and error handling (11) | general
+| lab16 | Conditionals and loops (12) | mixed
+| lab17 | Secrets with Ansible Vault (13) | general
+| lab18 | Templates (14) | general
+| lab19 | Roles (15) | general
+| lab20 | Filters and tests (16, 17) | general
+| lab21 | Plugins: lookups and custom tests (18) | general
+| lab22 | Collections (19) | general
+| lab23 | Performance (20) | general
+| lab24 | Capstone: a multi-distribution web service | mixed
+|===
 
 === Adding a lab
 
-. Create `managed-nodes/labs/<name>/compose.yml` and `inventory.ini` (copy `labs/general/`).
-. Give each node a unique `ipv4_address` in `10.8.0.0/24`, and use the same address as its `ansible_host` in the inventory.
+. Create `managed-nodes/labs/<name>/README.adoc` with the exercises. If the lab reuses `general` or `mixed`, that is all.
+. For a lab with its own nodes, add `compose.yml` and usually `inventory.ini` (copy `labs/general/`). Pick the image per node with `image: localhost/lab-node-<os>:latest`.
+. Give each node a unique `ipv4_address` in `10.8.0.0/24`, and use the same address as its `ansible_host` in the inventory. nodectl reads `container_name` and `ipv4_address` for `/etc/hosts`.
 . Put a `# Description:` line at the top of `compose.yml`; `nodectl list` shows it.
 . Push to `main`. Students run `nodectl update` and then `nodectl start <name>`.
 
-Container names can repeat between labs (every lab can have a `node1`), because starting a lab removes the nodes of the previous one.
+Container names can repeat between labs (every lab can have a `node1`), because starting a lab removes the nodes of the previous one. Address ranges used so far: general .11-.14, lab1 .21-.23, lab2 .31, lab3 .41-.53, lab4 .61, mixed .71-.74.

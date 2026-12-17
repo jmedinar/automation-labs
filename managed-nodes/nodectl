@@ -6,6 +6,10 @@
 # A "lab" is a directory under ~/.lab/managed-nodes/labs/<name>/ with:
 #   compose.yml    the containers (nodes) of the lab
 #   inventory.ini  the Ansible inventory; copied to ~/.lab/inventory.ini on start
+#                  (optional: labs where students write the inventory leave it out)
+#   README.adoc    the exercises (labs without compose.yml reuse another lab's nodes)
+# Node images are built from ~/.lab/managed-nodes/images/<os>/Containerfile and
+# tagged localhost/lab-node-<os>:latest.
 # Only one lab runs at a time. Containers run rootful so every node has a real,
 # reachable IP address on the lab network; nodectl re-runs itself with sudo.
 set -o errexit -o nounset -o pipefail
@@ -13,7 +17,7 @@ set -o errexit -o nounset -o pipefail
 # --- Defaults (override in /etc/nodectl.conf, written by control-node-setup.yml) ---
 LAB_USER="${SUDO_USER:-${USER:-root}}"
 LAB_DIR=""
-LAB_IMAGE="localhost/lab-node:latest"
+LAB_IMAGE_PREFIX="localhost/lab-node-"
 LAB_NETWORK="labnet"
 LAB_SUBNET="10.8.0.0/24"
 LAB_GATEWAY="10.8.0.1"
@@ -33,6 +37,7 @@ LAB_HOME="$(getent passwd "${LAB_USER}" | cut -d: -f6)"
 LAB_DIR="${LAB_DIR:-${LAB_HOME}/.lab}"
 NODES_DIR="${LAB_DIR}/managed-nodes"
 LABS_DIR="${NODES_DIR}/labs"
+IMAGES_DIR="${NODES_DIR}/images"
 INVENTORY="${LAB_DIR}/inventory.ini"
 SSH_KEY="${SSH_KEY:-${LAB_HOME}/.ssh/id_ansible_ed25519}"
 LOG="${STATE_DIR}/nodectl.log"
@@ -54,9 +59,11 @@ Nodes
   ssh <node>            Open an SSH session to a node as ${LAB_NODE_USER}
   console <node>        Open a root shell on a node without SSH (rescue)
   inventory             Show the inventory of the active lab
+  readme [lab]          Show the exercises of a lab (default: the active lab)
 
 Maintenance
-  build                 Rebuild the node image (then run: nodectl reset)
+  images                Show the node images (one per Linux distribution)
+  build [os|all]        Rebuild node images (then run: nodectl reset)
   update                Download the latest labs and nodectl from the course repo
   help                  Show this help
 
@@ -84,7 +91,7 @@ labs() {
     local d
     for d in "${LABS_DIR}"/*/; do
         [[ -s "${d}compose.yml" ]] && basename "${d}"
-    done
+    done | sort -V
     return 0
 }
 
@@ -105,13 +112,30 @@ compose() {
     run podman-compose --project-name "${lab}" --file "${LABS_DIR}/${lab}/compose.yml" "$@"
 }
 
-# "ip name" pairs taken from the ansible_host values of a lab inventory.
+# "ip name" pairs taken from the container_name and ipv4_address of each node in
+# the lab compose.yml. Labs without an inventory.ini still get /etc/hosts entries.
 lab_hosts() {
-    local inv="${LABS_DIR}/$1/inventory.ini"
-    [[ -r "${inv}" ]] || return 0
-    awk '/^[[:space:]]*[#;]/ { next }
-         match($0, /ansible_host=[^[:space:]]+/) { print substr($0, RSTART + 13, RLENGTH - 13), $1 }' \
-        "${inv}" | sort -u
+    local compose="${LABS_DIR}/$1/compose.yml"
+    [[ -r "${compose}" ]] || return 0
+    awk '/^[[:space:]]*#/ { next }
+         /^[[:space:]]*container_name:/ { name = $2 }
+         /^[[:space:]]*ipv4_address:/ && name != "" { print $2, name; name = "" }' \
+        "${compose}" | tr -d "\"'" | sort -u
+}
+
+# Distributions that have an image directory (images/<os>/Containerfile).
+image_names() {
+    local d
+    for d in "${IMAGES_DIR}"/*/; do
+        [[ -r "${d}Containerfile" ]] && basename "${d}"
+    done
+    return 0
+}
+
+# Distributions whose images a lab uses (image: localhost/lab-node-<os>:latest).
+lab_images() {
+    sed -n "s|^[[:space:]]*image:[[:space:]]*[\"']\{0,1\}${LAB_IMAGE_PREFIX}\([a-z0-9]*\).*|\1|p" \
+        "${LABS_DIR}/$1/compose.yml" | sort -u
 }
 
 # Lab names to act on: "all" means every lab that has nodes.
@@ -133,8 +157,13 @@ ensure_network() {
     run podman network create --subnet "${LAB_SUBNET}" --gateway "${LAB_GATEWAY}" "${LAB_NETWORK}"
 }
 
-ensure_image() {
-    podman image exists "${LAB_IMAGE}" || cmd_build
+# Build the images a lab needs that do not exist yet.
+ensure_images() {
+    local os
+    for os in $(lab_images "$1"); do
+        podman image exists "${LAB_IMAGE_PREFIX}${os}:latest" || build_image "${os}"
+    done
+    return 0
 }
 
 # Rewrite the nodectl block of /etc/hosts so "ssh node1" works for the active lab.
@@ -150,12 +179,28 @@ sync_hosts() {
     rm -f "${tmp}"
 }
 
+# Inventory written for labs where the students create their own inventory, so
+# Ansible never targets the nodes of the previous lab by mistake.
+placeholder_inventory() {
+    cat <<EOF
+# nodectl: placeholder inventory (lab: $1)
+# Lab '$1' has no ready-made inventory: writing it is part of the exercises.
+# Create it in your project directory and pass it with -i, or set "inventory"
+# in the project ansible.cfg. Node names and addresses: nodectl status
+EOF
+}
+
 install_inventory() {
-    local src="${LABS_DIR}/$1/inventory.ini" lab
-    [[ -r "${src}" ]] || { echo "    (lab $1 has no inventory.ini)"; return 0; }
+    local src="${LABS_DIR}/$1/inventory.ini" lab tmp=""
+    if [[ ! -r "${src}" ]]; then
+        tmp="$(mktemp)"
+        placeholder_inventory "$1" >"${tmp}"
+        src="${tmp}"
+    fi
     if [[ -f "${INVENTORY}" ]]; then
         # Keep a copy if the student edited the inventory by hand.
         local known=false
+        grep -q '^# nodectl: placeholder inventory' "${INVENTORY}" && known=true
         for lab in $(labs); do
             cmp -s "${INVENTORY}" "${LABS_DIR}/${lab}/inventory.ini" && known=true
         done
@@ -165,7 +210,12 @@ install_inventory() {
         fi
     fi
     install -o "${LAB_USER}" -g "$(id -gn "${LAB_USER}")" -m 0644 "${src}" "${INVENTORY}"
-    echo "    Inventory installed: ${INVENTORY}"
+    if [[ -n "${tmp}" ]]; then
+        rm -f "${tmp}"
+        echo "    Lab $1 has no inventory: you write it (placeholder installed at ${INVENTORY})"
+    else
+        echo "    Inventory installed: ${INVENTORY}"
+    fi
 }
 
 wait_for_ssh() {
@@ -216,7 +266,7 @@ cmd_start() {
     local lab="${1:-}" other
     require_lab "${lab}"
     ensure_network
-    ensure_image
+    ensure_images "${lab}"
     for other in $(labs); do
         if [[ "${other}" != "${lab}" && -n "$(lab_containers "${other}")" ]]; then
             info "Removing the nodes of lab '${other}' (only one lab runs at a time)"
@@ -308,12 +358,52 @@ cmd_inventory() {
     cat "${INVENTORY}"
 }
 
-cmd_build() {
+# Every lab directory with exercises, including labs that reuse another lab's nodes.
+readme_labs() {
+    local d
+    for d in "${LABS_DIR}"/*/; do
+        [[ -r "${d}README.adoc" ]] && basename "${d}"
+    done | sort -V
+    return 0
+}
+
+cmd_readme() {
+    local lab="${1:-$(active_lab)}" file
+    [[ -n "${lab}" ]] || die "no active lab. Usage: nodectl readme <lab>"
+    file="${LABS_DIR}/${lab}/README.adoc"
+    [[ -r "${file}" ]] || die "no README for '${lab}'. Labs: $(readme_labs | xargs)"
+    if [[ -t 1 ]]; then less -R "${file}"; else cat "${file}"; fi
+}
+
+cmd_images() {
+    local os image
+    printf '  %-10s %-36s %s\n' OS IMAGE BUILT
+    for os in $(image_names); do
+        image="${LAB_IMAGE_PREFIX}${os}:latest"
+        printf '  %-10s %-36s %s\n' "${os}" "${image}" \
+            "$(podman image inspect --format '{{.Created.Format "2006-01-02 15:04"}}' "${image}" 2>/dev/null || echo 'no (nodectl build '"${os}"')')"
+    done
+}
+
+# Build one node image. The build context is NODES_DIR so every Containerfile can
+# COPY the same authorized_keys file.
+build_image() {
+    local os="$1" file="${IMAGES_DIR}/$1/Containerfile"
+    [[ -r "${file}" ]] || die "no image named '${os}'. Images: $(image_names | xargs)"
     [[ -r "${SSH_KEY}.pub" ]] || die "missing ${SSH_KEY}.pub; re-run the control node setup"
-    [[ -r "${NODES_DIR}/Containerfile" ]] || die "missing ${NODES_DIR}/Containerfile. Run: nodectl update"
     install -m 0644 "${SSH_KEY}.pub" "${NODES_DIR}/authorized_keys"
-    info "Building the node image ${LAB_IMAGE} (this takes a few minutes)"
-    run podman build --pull=newer --tag "${LAB_IMAGE}" "${NODES_DIR}"
+    info "Building the ${os} node image ${LAB_IMAGE_PREFIX}${os}:latest (this takes a few minutes)"
+    run podman build --pull=newer --file "${file}" --tag "${LAB_IMAGE_PREFIX}${os}:latest" "${NODES_DIR}"
+}
+
+cmd_build() {
+    local target="${1:-all}" os
+    [[ -n "$(image_names)" ]] || die "no Containerfiles in ${IMAGES_DIR}. Run: nodectl update"
+    if [[ "${target}" == "all" ]]; then
+        for os in $(image_names); do build_image "${os}"; done
+    else
+        build_image "${target}"
+    fi
     if [[ -n "$(active_lab)" && -n "$(lab_containers "$(active_lab)")" ]]; then
         echo "    Existing nodes still use the old image. To recreate them: nodectl reset"
     fi
@@ -358,7 +448,11 @@ main() {
         ssh) cmd_ssh "$@" ;;
         list) cmd_list; exit 0 ;;
         inventory) cmd_inventory; exit 0 ;;
+        readme) cmd_readme "$@"; exit 0 ;;
+        images) cmd_images; exit 0 ;;
         __labs) labs; exit 0 ;;                       # used by bash completion
+        __readmes) readme_labs; exit 0 ;;
+        __images) image_names; exit 0 ;;
         __nodes) lab_hosts "$(active_lab)" | awk '{print $2}'; exit 0 ;;
     esac
 
@@ -377,7 +471,7 @@ main() {
         reset) cmd_reset "$@" ;;
         destroy | down) cmd_destroy "$@" ;;
         console) cmd_console "$@" ;;
-        build) cmd_build ;;
+        build) cmd_build "$@" ;;
         update) cmd_update ;;
         boot) cmd_boot ;;
         *) echo "nodectl: unknown command '${cmd}'" >&2; usage >&2; exit 1 ;;

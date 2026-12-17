@@ -1,0 +1,438 @@
+= Lab 18: Templates
+:toc:
+:icons: font
+
+The `copy` module places a fixed file. The `template` module renders a Jinja2 file on the control node first, with variables, facts, loops, and conditions, and then copies the result. In this lab you write templates for a message of the day, a report, an application configuration, and a hosts file built from the inventory.
+
+*Book:* Chapter 14. Templates (14.1 to 14.6) and Appendix C +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 45 minutes
+
+== Goals
+
+* Render templates with `{{ }}`, `{# #}`, `{% for %}`, and `{% if %}`.
+* Mix facts and ordinary variables in a configuration file.
+* Build a file from `groups` and `hostvars`.
+* Use filters and whitespace control inside templates.
+* Preview changes with `--check --diff` and protect files with `validate`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab18/templates && cd ~/lab18
+ansible managed -m ansible.builtin.ping
+----
+
+`template` finds a relative `src` next to the playbook or in its `templates/` directory, so every `.j2` file of this lab goes in `~/lab18/templates/`.
+
+== Exercise 1: A project ansible.cfg and a first template
+
+The book sets a custom `ansible_managed` banner in `ansible.cfg`. A project `ansible.cfg` *replaces* `~/.ansible.cfg` entirely (book 6.1), so copy the settings this lab still needs.
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+inventory = ~/.lab/inventory.ini
+private_key_file = ~/.ssh/id_ansible_ed25519
+interpreter_python = /usr/bin/python3
+host_key_checking = false
+ansible_managed = This file is managed by Ansible. Local edits will be lost.
+----
+
+.templates/motd.j2
+[source,jinja]
+----
+{{ ansible_managed }}
+Welcome to {{ ansible_facts['hostname'] }}.
+This host runs {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.
+Contact {{ motd_contact | default('student@example.com') }} for help.
+----
+
+.motd.yml
+[source,yaml]
+----
+---
+- name: Deploy the message of the day
+  hosts: managed
+  become: true
+  tasks:
+    - name: Render motd.j2 to /etc/motd
+      ansible.builtin.template:
+        src: motd.j2
+        dest: /etc/motd
+        owner: root
+        group: root
+        mode: "0644"
+----
+
+[source,shell]
+----
+ansible --version | grep 'config file'      # must show ~/lab18/ansible.cfg
+ansible-playbook motd.yml
+ansible node1 -a 'cat /etc/motd'
+----
+
+[source,text]
+----
+[DEPRECATION WARNING]: DEFAULT_MANAGED_STR option. Reason: The `ansible_managed` variable can be set just like any other variable ...
+...
+node1 | CHANGED | rc=0 >>
+This file is managed by Ansible. Local edits will be lost.
+Welcome to node1.
+This host runs Fedora 44.
+Contact student@example.com for help.
+----
+
+Your ansible-core warns that the `ansible_managed` setting in `ansible.cfg` will be removed. The replacement is to set `ansible_managed` as an ordinary variable. Do that now: delete the `ansible_managed = ...` line from `ansible.cfg` and create:
+
+.group_vars/all.yml
+[source,yaml]
+----
+---
+ansible_managed: "This file is managed by Ansible. Local edits will be lost."
+----
+
+[source,shell]
+----
+mkdir -p group_vars          # create it before saving group_vars/all.yml
+ansible-playbook motd.yml    # no warning, changed=0: same content
+----
+
+== Exercise 2: Preview a change with --check --diff
+
+Check mode renders the template and compares it with the file on the node without changing anything. `--diff` prints the difference.
+
+[source,shell]
+----
+ansible-playbook motd.yml --check --diff -e motd_contact=help@lab.example --limit node1
+----
+
+[source,text]
+----
+--- before: /etc/motd
++++ after: .../motd.j2
+@@ -1,4 +1,4 @@
+-Contact student@example.com for help.
++Contact help@lab.example for help.
+changed: [node1]
+----
+
+Run `ansible node1 -a 'cat /etc/motd'` again. The file did not change.
+
+== Exercise 3: Control structures
+
+`{% for %}` repeats lines and `{% if %}` includes lines only when a condition is true. `loop.index` counts from 1. This one runs on the control node.
+
+.templates/users.txt.j2
+[source,jinja]
+----
+{# List every user except root #}
+{% for myuser in users if myuser != "root" %}
+User number {{ loop.index }} - {{ myuser }}
+{% endfor %}
+{% if finished %}
+Status: {{ result }}
+{% endif %}
+----
+
+.users.yml
+[source,yaml]
+----
+---
+- name: Render a template with for and if
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    users:
+      - root
+      - joe
+      - jane
+    finished: true
+    result: ready
+  tasks:
+    - name: Render users.txt.j2
+      ansible.builtin.template:
+        src: users.txt.j2
+        dest: /tmp/users.txt
+        mode: "0644"
+
+    - name: Show the rendered file
+      ansible.builtin.command: cat /tmp/users.txt
+      register: users_out
+      changed_when: false
+
+    - name: Print the file contents
+      ansible.builtin.debug:
+        var: users_out.stdout_lines
+----
+
+[source,shell]
+----
+ansible-playbook users.yml
+----
+
+[source,text]
+----
+    "users_out.stdout_lines": [
+        "User number 1 - joe",
+        "User number 2 - jane",
+        "Status: ready"
+    ]
+----
+
+Question: the comment line `{# ... #}` is not in the output. Why?
+
+== Exercise 4: A configuration file from variables and facts
+
+.templates/lab-app.conf.j2
+[source,jinja]
+----
+# {{ ansible_managed }}
+[server]
+name = {{ inventory_hostname | upper }}
+listen = {{ ansible_facts['default_ipv4']['address'] }}:{{ app_port }}
+log_level = {{ app_log_level | default('info') }}
+
+[features]
+{% for feature in app_features %}
+{{ feature }} = enabled
+{% endfor %}
+enabled_list = {{ app_features | join(', ') }}
+
+{% if app_debug | bool %}
+[debug]
+trace = true
+{% endif %}
+----
+
+.app.yml
+[source,yaml]
+----
+---
+- name: Deploy the lab application configuration
+  hosts: managed
+  become: true
+  vars:
+    app_port: 8080
+    app_debug: false
+    app_features:
+      - search
+      - reports
+      - alerts
+  tasks:
+    - name: Render /etc/lab-app.conf
+      ansible.builtin.template:
+        src: lab-app.conf.j2
+        dest: /etc/lab-app.conf
+        mode: "0644"
+----
+
+[source,shell]
+----
+ansible-playbook app.yml
+ansible node2 -a 'cat /etc/lab-app.conf'
+ansible-playbook app.yml -e app_debug=true --check --diff --limit node2
+----
+
+[source,text]
+----
+# This file is managed by Ansible. Local edits will be lost.
+[server]
+name = NODE2
+listen = 10.8.0.12:8080
+log_level = info
+
+[features]
+search = enabled
+reports = enabled
+alerts = enabled
+enabled_list = search, reports, alerts
+...
++[debug]
++trace = true
+----
+
+.Check your work
+* Each node shows its own address in `listen`. Where does that value come from?
+* `-e app_debug=true` passes the string `"true"`. Why does the template use `app_debug | bool`? (Try `-e app_debug=false` without `| bool`.)
+
+== Exercise 5: A hosts file from the inventory
+
+After facts are gathered for every host, a template can walk `groups['all']` and read each host's facts from `hostvars`. The containers manage their own `/etc/hosts`, so you write the result to `/tmp/hosts.lab`.
+
+.templates/hosts.j2
+[source,jinja]
+----
+# {{ ansible_managed }}
+{% for host in groups['all'] %}
+{{ hostvars[host]['ansible_facts']['default_ipv4']['address'] | default('127.0.0.1') }} {{ hostvars[host]['ansible_facts']['fqdn'] | default(host) }} {{ hostvars[host]['ansible_facts']['hostname'] | default(host) }}
+{% endfor %}
+----
+
+.hosts.yml
+[source,yaml]
+----
+---
+- name: Build a hosts file from the inventory
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Deploy /tmp/hosts.lab
+      ansible.builtin.template:
+        src: hosts.j2
+        dest: /tmp/hosts.lab
+        mode: "0644"
+----
+
+[source,shell]
+----
+ansible-playbook hosts.yml
+ansible node1 -a 'cat /tmp/hosts.lab'
+ansible-playbook hosts.yml --limit node1 --check --diff
+----
+
+[source,text]
+----
+# This file is managed by Ansible. Local edits will be lost.
+10.8.0.11 node1 node1
+10.8.0.12 node2 node2
+10.8.0.13 node3 node3
+10.8.0.14 node4 node4
+----
+
+Question: the last command limits the play to node1. Why does the diff now show `127.0.0.1` lines for the other nodes?
+
+== Exercise 6: Filters and whitespace control
+
+Filters change a value before it is written. A dash inside a tag (`{%-` or `-%}`) removes the whitespace before or after that tag.
+
+.templates/report.j2
+[source,jinja]
+----
+{# Filters and whitespace control #}
+Host: {{ inventory_hostname | upper }}
+Groups: {{ group_names | join(', ') }}
+Owner: {{ app_owner | default('nobody') | title }}
+Packages:
+{% for pkg in packages -%}
+  - {{ pkg }}
+{% endfor %}
+Same data as YAML:
+{{ {'host': inventory_hostname, 'packages': packages} | to_nice_yaml }}
+----
+
+.report.yml
+[source,yaml]
+----
+---
+- name: Filters and whitespace in templates
+  hosts: node1
+  gather_facts: false
+  vars:
+    packages:
+      - httpd
+      - git
+  tasks:
+    - name: Render the report
+      ansible.builtin.template:
+        src: report.j2
+        dest: /tmp/report.txt
+        mode: "0644"
+----
+
+[source,shell]
+----
+ansible-playbook report.yml
+ansible node1 -a 'cat /tmp/report.txt'
+----
+
+[source,text]
+----
+Host: NODE1
+Groups: managed
+Owner: Nobody
+Packages:
+- httpd
+- git
+Same data as YAML:
+host: node1
+packages:
+- httpd
+- git
+----
+
+The `-%}` removed the two spaces of indentation before `- {{ pkg }}`. Delete the dash, run again, and compare. Then run with `-e app_owner="jane doe"`.
+
+== Exercise 7: Validate before installing
+
+A broken sudoers file can lock everyone out of `sudo`. `validate` runs a command on the rendered temporary file (`%s`) and installs it only when the command succeeds.
+
+.templates/lab-sudoers.j2
+[source,jinja]
+----
+# {{ ansible_managed }}
+{% for user in sudo_users %}
+{{ user }} ALL=(ALL) NOPASSWD: /usr/bin/systemctl
+{% endfor %}
+----
+
+.sudoers.yml
+[source,yaml]
+----
+---
+- name: Validate a template before it is installed
+  hosts: node1
+  become: true
+  vars:
+    sudo_users:
+      - student
+  tasks:
+    - name: Deploy a sudoers drop-in, checked by visudo first
+      ansible.builtin.template:
+        src: lab-sudoers.j2
+        dest: /etc/sudoers.d/lab
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+----
+
+[source,shell]
+----
+ansible-playbook sudoers.yml
+----
+
+Now break the template on purpose: remove the colon after `NOPASSWD` and run again.
+
+[source,text]
+----
+fatal: [node1]: FAILED! => {"changed": false, ... "msg": "failed to validate", ...}
+----
+
+Check that the good file is still installed: `ansible node1 -b -a 'cat /etc/sudoers.d/lab'`. Put the colon back.
+
+== Challenge
+
+. Add a `{% else %}` branch to `lab-app.conf.j2` that writes `[debug]` with `trace = false`.
+. Make `hosts.j2` skip the current host by adding `if host != inventory_hostname` to the `for` line.
+. Use `ansible.builtin.template` with a loop to render `motd.j2` to both `/etc/motd` and `/etc/issue.net`.
+. Write `inventory.txt.j2` that prints each group and its hosts, using `groups` and `{% for group, members in groups.items() %}`.
+
+== Clean up
+
+[source,shell]
+----
+nodectl reset
+----
+
+== What you practiced
+
+* `ansible.builtin.template` with `{{ }}`, `{# #}`, `{% for %}`, `{% if %}`, and `loop.index`.
+* `ansible_managed`, a project `ansible.cfg`, and the replacement for a deprecated setting.
+* Facts, `groups`, and `hostvars` inside templates.
+* Filters (`upper`, `join`, `default`, `title`, `to_nice_yaml`) and whitespace control.
+* `--check --diff` previews and `validate` before installing.

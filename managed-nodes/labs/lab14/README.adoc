@@ -1,0 +1,421 @@
+= Lab 14: Facts
+:toc:
+:icons: font
+
+Facts are what Ansible discovers about a managed node: distribution, package manager, addresses,
+memory, and much more. They become really useful when the nodes are different, so this lab uses one
+node per Linux distribution. You dump facts, compare them, gather only what you need, read the facts
+of another host, and write your own custom facts onto the nodes with Ansible.
+
+*Book:* Chapter 10. Facts (10.1 to 10.6) +
+*Environment:* mixed (fedora, centos, ubuntu, opensuse) +
+*Time:* about 45 minutes
+
+== Goals
+
+* Dump facts with a playbook and with the `setup` module.
+* Compare `distribution`, `os_family`, `pkg_mgr`, and the Python version across four distributions.
+* Gather a subset of facts later in a play with `gather_subset` and `filter`.
+* Read another host's facts through `hostvars`, and see when they are missing.
+* Install static and executable custom facts with Ansible and read them from `ansible_local`.
+* Use `set_fact` to build a report from facts.
+
+== Before you start
+
+The `mixed` lab replaces the nodes of the previous lab:
+
+[source,shell]
+----
+nodectl start mixed
+nodectl status
+nodectl inventory
+mkdir -p ~/lab14 && cd ~/lab14
+ansible managed -m ansible.builtin.ping
+----
+
+All four nodes (`fedora`, `centos`, `ubuntu`, `opensuse`) must answer `pong`.
+
+NOTE: The Ubuntu node starts with an empty package cache. This lab installs no packages, but when
+you do, use `update_cache: true` with `ansible.builtin.apt`.
+
+== Exercise 1: Dump all facts
+
+.facts.yml
+[source,yaml]
+----
+---
+- name: Fact dump
+  hosts: managed
+  gather_facts: true
+  tasks:
+    - name: Print all facts
+      ansible.builtin.debug:
+        var: ansible_facts
+----
+
+The output is long, so start with one node, and save the facts of another node to a file:
+
+[source,shell]
+----
+ansible-playbook facts.yml --limit centos
+ansible-playbook facts.yml --limit ubuntu > ubuntu-facts.txt
+grep -c . ubuntu-facts.txt
+----
+
+[source,text]
+----
+TASK [Print all facts] *********************************************************
+ok: [centos] => {
+    "ansible_facts": {
+        "all_ipv4_addresses": [
+            "10.8.0.72"
+        ],
+        ...
+        "distribution": "CentOS",
+        ...
+----
+
+The ad hoc `setup` module does the same discovery. Use `filter` to keep the output short:
+
+[source,shell]
+----
+ansible ubuntu -m ansible.builtin.setup -a 'filter=ansible_default_ipv4'
+ansible managed -m ansible.builtin.setup -a 'filter=ansible_os_family'
+----
+
+[source,text]
+----
+fedora | SUCCESS => {
+        "ansible_os_family": "RedHat"
+ubuntu | SUCCESS => {
+        "ansible_os_family": "Debian"
+centos | SUCCESS => {
+        "ansible_os_family": "RedHat"
+opensuse | SUCCESS => {
+        "ansible_os_family": "Suse"
+----
+
+.Question
+Search `ubuntu-facts.txt` for `memtotal_mb`, `processor_vcpus`, and `kernel`. Why are those values
+the same on every node? (Hint: the nodes are containers on one virtual machine.)
+
+== Exercise 2: Compare the distributions
+
+Use dotted or bracket syntax to read single facts (10.3):
+
+.compare-facts.yml
+[source,yaml]
+----
+---
+- name: Compare facts across distributions
+  hosts: managed
+  gather_facts: true
+  tasks:
+    - name: Show the facts that differ between distributions
+      ansible.builtin.debug:
+        msg:
+          - "distribution: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+          - "os_family: {{ ansible_facts['os_family'] }}"
+          - "pkg_mgr: {{ ansible_facts['pkg_mgr'] }}"
+          - "service_mgr: {{ ansible_facts['service_mgr'] }}"
+          - "python: {{ ansible_facts['python_version'] }}"
+----
+
+[source,shell]
+----
+ansible-playbook compare-facts.yml
+----
+
+[source,text]
+----
+ok: [fedora] => {
+        "distribution: Fedora 45",
+        "os_family: RedHat",
+        "pkg_mgr: dnf5",
+        ...
+ok: [centos] => {
+        "distribution: CentOS 10",
+        "os_family: RedHat",
+        "pkg_mgr: dnf",
+ok: [ubuntu] => {
+        "distribution: Ubuntu 24.04",
+        "os_family: Debian",
+        "pkg_mgr: apt",
+ok: [opensuse] => {
+        "distribution: openSUSE Leap 16.0",
+        "os_family: Suse",
+        "pkg_mgr: zypper",
+----
+
+Versions on your nodes may be newer. These facts are what the next labs use in `when:` to treat each
+family correctly.
+
+.Check your work
+Which fact would you test to install a package with the right module on all four nodes:
+`distribution`, `os_family`, or `pkg_mgr`? Why might `distribution` be a poor choice?
+
+== Exercise 3: Gather only what you need, when you need it
+
+Fact gathering takes time. Turn it off for the play and call `setup` later, limited with
+`gather_subset` (which collectors run) and `filter` (which keys stay) (10.4):
+
+.selected-facts.yml
+[source,yaml]
+----
+---
+- name: Gather selected facts later in the play
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Facts are not there yet
+      ansible.builtin.debug:
+        msg: "distribution is {{ ansible_facts['distribution'] | default('not gathered yet') }}"
+
+    - name: Collect only distribution facts
+      ansible.builtin.setup:
+        gather_subset:
+          - distribution
+        filter:
+          - ansible_distribution*
+          - ansible_os_family
+
+    - name: Show the filtered facts
+      ansible.builtin.debug:
+        var: ansible_facts
+----
+
+[source,shell]
+----
+ansible-playbook selected-facts.yml --limit opensuse
+----
+
+[source,text]
+----
+    "msg": "distribution is not gathered yet"
+...
+    "ansible_facts": {
+        "distribution": "openSUSE Leap",
+        "distribution_file_parsed": true,
+        ...
+        "distribution_version": "16.0",
+        "os_family": "Suse"
+    }
+----
+
+== Exercise 4: Facts of another host
+
+After facts are gathered for every host in the play, `hostvars` holds all of them:
+
+.other-host.yml
+[source,yaml]
+----
+---
+- name: Use the facts of another host
+  hosts: managed
+  gather_facts: true
+  tasks:
+    - name: Every node learns the address of the ubuntu node
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} reaches ubuntu at {{ hostvars['ubuntu']['ansible_facts']['default_ipv4']['address'] }}"
+----
+
+[source,shell]
+----
+ansible-playbook other-host.yml
+ansible-playbook other-host.yml --limit fedora
+----
+
+[source,text]
+----
+    "msg": "fedora reaches ubuntu at 10.8.0.73"
+    "msg": "centos reaches ubuntu at 10.8.0.73"
+...
+fatal: [fedora]: FAILED! => {"msg": "... object of type 'dict' has no attribute 'default_ipv4'"}
+----
+
+With `--limit fedora`, Ansible never gathered facts on `ubuntu`, so `hostvars['ubuntu']` has no
+`default_ipv4`. Facts exist only for hosts that took part in the run.
+
+== Exercise 5: Custom facts
+
+Custom facts live on the managed node in `/etc/ansible/facts.d/`, and every file name ends in `.fact`
+(10.5). Type both files from the book next to your playbook. The script uses `/usr/bin/python3`,
+which exists on all four nodes.
+
+.settings.fact
+[source,ini]
+----
+[packages]
+web_package = httpd
+db_package = mariadb-server
+
+[users]
+user1 = joe
+user2 = jane
+----
+
+.custom.fact
+[source,python]
+----
+#!/usr/bin/python3
+import json
+
+data = {}
+with open("/etc/os-release", encoding="utf-8") as handle:
+    for line in handle:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        data[key] = value.strip().strip('"')
+
+print(json.dumps({"os_release": {"name": data.get("NAME"), "version": data.get("VERSION_ID")}}))
+----
+
+Instead of copying them by hand, install them with a playbook. The third fact is written directly
+with `content:` and includes a variable:
+
+.custom-facts.yml
+[source,yaml]
+----
+---
+- name: Install custom facts on the nodes
+  hosts: managed
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Create the facts directory
+      ansible.builtin.file:
+        path: /etc/ansible/facts.d
+        state: directory
+        mode: "0755"
+
+    - name: Copy the static INI fact
+      ansible.builtin.copy:
+        src: settings.fact
+        dest: /etc/ansible/facts.d/settings.fact
+        mode: "0644"
+
+    - name: Copy the executable fact script
+      ansible.builtin.copy:
+        src: custom.fact
+        dest: /etc/ansible/facts.d/custom.fact
+        mode: "0755"
+
+    - name: Write a fact with content instead of a file
+      ansible.builtin.copy:
+        dest: /etc/ansible/facts.d/lab.fact
+        content: |
+          {"course": "Ansible", "lab": 14, "node": "{{ inventory_hostname }}"}
+        mode: "0644"
+
+    - name: Gather facts again so ansible_local is loaded
+      ansible.builtin.setup:
+        filter: ansible_local
+
+    - name: Read the custom facts
+      ansible.builtin.debug:
+        msg:
+          - "Web package: {{ ansible_facts['ansible_local']['settings']['packages']['web_package'] }}"
+          - "OS from the script: {{ ansible_facts['ansible_local']['custom']['os_release']['name'] }}"
+          - "Lab fact: {{ ansible_facts['ansible_local']['lab']['node'] }}"
+----
+
+[source,shell]
+----
+ansible-playbook custom-facts.yml
+ansible ubuntu -m ansible.builtin.setup -a 'filter=ansible_local'
+----
+
+[source,text]
+----
+        "Web package: httpd",
+        "OS from the script: Fedora Linux",
+        "Lab fact: fedora"
+...
+        "OS from the script: openSUSE Leap",
+        "Lab fact: opensuse"
+...
+ubuntu | SUCCESS => {
+    "ansible_facts": {
+        "ansible_local": {
+            "custom": {
+                "os_release": {"name": "Ubuntu", "version": "24.04"}
+            },
+            "lab": {"course": "Ansible", "lab": 14, "node": "ubuntu"},
+            "settings": {
+                "packages": {"db_package": "mariadb-server", "web_package": "httpd"},
+                ...
+----
+
+Each `.fact` file became a key under `ansible_local`. The INI file gave sections and keys, the JSON
+file gave its structure, and the script's output was parsed as JSON.
+
+.Check your work
+Run `custom-facts.yml` a second time. Which tasks report `changed` now?
+
+== Exercise 6: set_fact and a report
+
+`set_fact` creates a variable on the host for the rest of the run; it is not written to
+`/etc/ansible/facts.d/` (10.6). Build one line per node, then print the report once:
+
+.report.yml
+[source,yaml]
+----
+---
+- name: Inventory report from facts
+  hosts: managed
+  gather_facts: true
+  tasks:
+    - name: Remember a short description of each node
+      ansible.builtin.set_fact:
+        node_summary: >-
+          {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
+          ({{ ansible_facts['os_family'] }}, {{ ansible_facts['pkg_mgr'] }})
+
+    - name: Print the report once, reading every node from hostvars
+      ansible.builtin.debug:
+        msg: "{{ item }}: {{ hostvars[item]['node_summary'] }}"
+      loop: "{{ ansible_play_hosts }}"
+      run_once: true
+----
+
+[source,shell]
+----
+ansible-playbook report.yml
+----
+
+[source,text]
+----
+    "msg": "fedora: Fedora 45 (RedHat, dnf5)"
+    "msg": "centos: CentOS 10 (RedHat, dnf)"
+    "msg": "ubuntu: Ubuntu 24.04 (Debian, apt)"
+    "msg": "opensuse: openSUSE Leap 16.0 (Suse, zypper)"
+----
+
+== Challenge
+
+. Add the IPv4 address and the number of mounted filesystems (`ansible_facts['mounts'] | length`)
+  to the report.
+. Write `/etc/ansible/facts.d/role.fact` with a different `role` value per node (use a host variable
+  in the inventory or `-e`), then print each node's role from `ansible_local`.
+. Gather only the `network` subset (`gather_subset: ['!all', '!min', 'network']`) and print the
+  interfaces of each node.
+
+== Clean up
+
+You created files in `/etc/ansible/facts.d/` on every node. Starting another lab deletes the
+`mixed` nodes, so the next `nodectl start mixed` gives you clean ones. Go back to the general lab:
+
+[source,shell]
+----
+nodectl start general
+----
+
+== What you practiced
+
+* `gather_facts` and the `setup` module discover facts; `filter` and `gather_subset` keep them small.
+* `ansible_facts['os_family']`, `['distribution']`, and `['pkg_mgr']` tell the distributions apart.
+* `hostvars[host]['ansible_facts']` reads facts of another host, if that host was in the run.
+* Custom facts in `/etc/ansible/facts.d/*.fact` (INI, JSON, or executable) appear under `ansible_local`.
+* `set_fact` stores a computed value on each host for the rest of the run.

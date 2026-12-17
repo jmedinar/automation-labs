@@ -1,0 +1,58 @@
+= General Lab Environment
+:toc:
+:icons: font
+
+The `general` environment is the default lab: four identical Fedora managed nodes. Most labs use it, because they practice Ansible features rather than differences between distributions. The control node setup starts it, and nodectl starts it again after every reboot until you start another lab.
+
+*Environment:* general (node1-node4, Fedora) +
+*Used by:* Labs 5-13, 15, and 17-23
+
+== Nodes
+
+[cols="1,1,1",options="header"]
+|===
+| Inventory hostname | Address | Distribution
+| node1 | 10.8.0.11 | Fedora
+| node2 | 10.8.0.12 | Fedora
+| node3 | 10.8.0.13 | Fedora
+| node4 | 10.8.0.14 | Fedora
+|===
+
+Every node runs systemd and sshd like a small server. The account `student` (password `student`) trusts your lab key `~/.ssh/id_ansible_ed25519`, and can run any command with `sudo` without a password.
+
+== Start and check
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+nodectl inventory
+ansible managed -m ansible.builtin.ping
+----
+
+`nodectl start general` copies the inventory below to `~/.lab/inventory.ini`, which your `~/.ansible.cfg` uses by default. It also adds the node names to `/etc/hosts`, so `ssh node1` works:
+
+.~/.lab/inventory.ini
+[source,ini]
+----
+[managed]
+node1 ansible_host=10.8.0.11
+node2 ansible_host=10.8.0.12
+node3 ansible_host=10.8.0.13
+node4 ansible_host=10.8.0.14
+
+[managed:vars]
+ansible_user=student
+----
+
+== Useful commands
+
+[source,shell]
+----
+nodectl ssh node1        # log in as student (or: ssh node1)
+nodectl console node1    # root shell without SSH, to rescue a broken node
+nodectl reset            # destroy and recreate the nodes: a clean lab
+nodectl readme lab5      # show the exercises of a lab
+----
+
+TIP: Labs change the nodes: they install packages, create users, and edit files. Run `nodectl reset` before a lab whenever you want clean nodes, and after a lab that left something behind.

@@ -1,0 +1,424 @@
+= Lab 21: Plugins: Lookups and Custom Tests
+:toc:
+:icons: font
+
+Plugins are Python code that runs on the control node and extends Ansible. In this lab you call lookup plugins with `lookup` and `query`, read remote files the right way with `slurp`, handle lookup errors, write your own test plugin, and combine a lookup with `delegate_to` to create users with hashed passwords.
+
+*Book:* Chapter 18. Plugins (18.1-18.3, 18.6-18.8) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 45 minutes
+
+== Goals
+
+* Tell `lookup` (one string) from `query` (always a list).
+* Know that lookups read the control node, and use `slurp` for files on managed nodes.
+* Use the `template`, `pipe`, and `lines` lookups and the `errors` option.
+* Write and use a custom test plugin in `test_plugins/`.
+* Generate data on the control node with `delegate_to: localhost` and `run_once`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab21/test_plugins && cd ~/lab21
+ansible managed -m ansible.builtin.ping
+----
+
+List the lookup and test plugins available on your control node:
+
+[source,shell]
+----
+ansible-doc -t lookup -l | grep ansible.builtin
+ansible-doc -t lookup ansible.builtin.file
+ansible-doc -t test -l | wc -l
+----
+
+NOTE: The book also shows the `url` lookup (reads a web page) and the `kubernetes.core.k8s` lookup (reads a cluster). They need outside services, so this lab skips them. They are called exactly like the lookups below.
+
+== Exercise 1: lookup versus query
+
+Create two one-line files:
+
+[source,shell]
+----
+echo Marvel > file_a.txt
+echo DC > file_b.txt
+----
+
+.compare.yml
+[source,yaml]
+----
+---
+- name: Compare lookup and query
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    file_a: "{{ playbook_dir }}/file_a.txt"
+    file_b: "{{ playbook_dir }}/file_b.txt"
+  tasks:
+    - name: Lookup joins multiple files into one string
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', file_a, file_b) }}"
+
+    - name: Query always returns a list (one item per file)
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.file', file_a, file_b) }}"
+
+    - name: Using a loop to get multiple files using full names
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.file', item) }}"
+      loop:
+        - "{{ file_a }}"
+        - "{{ file_b }}"
+
+    - name: Using a loop to get multiple files using short names
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.file', item ~ '.txt') }}"
+      loop:
+        - file_a
+        - file_b
+----
+
+[source,shell]
+----
+ansible-playbook compare.yml
+----
+
+[source,text]
+----
+TASK [Lookup joins multiple files into one string] *****************************
+ok: [localhost] => {
+    "msg": "Marvel,DC"
+}
+TASK [Query always returns a list (one item per file)] *************************
+ok: [localhost] => {
+    "msg": [
+        "Marvel",
+        "DC"
+    ]
+}
+...
+ok: [localhost] => (item=file_a) => {
+    "msg": [
+        "Marvel"
+    ]
+}
+----
+
+The `~` operator joins strings in Jinja: `item ~ '.txt'` builds `file_a.txt`. Relative paths resolve from the playbook directory.
+
+== Exercise 2: Lookups never read the managed node
+
+.slurp.yml
+[source,yaml]
+----
+---
+- name: Read files that live on the managed nodes
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: A lookup reads the CONTROL node
+      ansible.builtin.debug:
+        msg: "lookup sees: {{ lookup('ansible.builtin.file', '/etc/hostname') }}"
+
+    - name: Collect /etc/hostname from the managed node
+      ansible.builtin.slurp:
+        src: /etc/hostname
+      register: slurped_file
+
+    - name: Print the decoded content
+      ansible.builtin.debug:
+        msg: "slurp read: {{ slurped_file.content | b64decode | trim }} (raw: {{ slurped_file.content }})"
+----
+
+[source,shell]
+----
+ansible-playbook slurp.yml --limit node1
+----
+
+[source,text]
+----
+"msg": "lookup sees: control"
+"msg": "slurp read: node1 (raw: bm9kZTEK)"
+----
+
+.Question
+The play targets `node1`, but the lookup printed `control`. Why? What is `bm9kZTEK`?
+
+== Exercise 3: template, pipe, and lines
+
+.example.j2
+[source,jinja]
+----
+first_name: {{ first_name }}
+last_name: {{ last_name }}
+----
+
+.more_lookups.yml
+[source,yaml]
+----
+---
+- name: Template, pipe and lines lookups
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Render a template through a lookup
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.template', 'example.j2') }}"
+      vars:
+        first_name: Kermit
+        last_name: TheFrog
+
+    - name: Compare pipe and lines
+      ansible.builtin.debug:
+        msg:
+          pipe: "{{ lookup('ansible.builtin.pipe', 'tail -2 /etc/passwd') }}"
+          lines: "{{ query('ansible.builtin.lines', 'tail -2 /etc/passwd') }}"
+----
+
+[source,shell]
+----
+ansible-playbook more_lookups.yml
+----
+
+[source,text]
+----
+"msg": "first_name: Kermit\nlast_name: TheFrog\n"
+...
+"msg": {
+    "lines": [
+        "student:x:1000:1000:...",
+        "support:x:1001:1001::/home/support:/bin/bash"
+    ],
+    "pipe": "student:x:1000:1000:...\nsupport:x:1001:1001::/home/support:/bin/bash"
+}
+----
+
+The `template` *lookup* returns rendered text. The `ansible.builtin.template` *module* (Lab 18) writes a file on a managed node. Same name, different jobs. `pipe` and `lines` run the command on the control node; use the `command` or `shell` module to run commands on managed nodes.
+
+== Exercise 4: Lookup errors
+
+.errors.yml
+[source,yaml]
+----
+---
+- name: Lookup error handling
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Missing file with errors=ignore
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'fake.yml', errors='ignore') }}"
+
+    - name: Missing file with errors=warn
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'fake.yml', errors='warn') }}"
+
+    - name: Missing file with errors=strict (default)
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'fake.yml', errors='strict') }}"
+----
+
+[source,shell]
+----
+ansible-playbook errors.yml
+----
+
+[source,text]
+----
+TASK [Missing file with errors=ignore] *****************************************
+ok: [localhost] => {
+    "msg": null
+}
+TASK [Missing file with errors=warn] *******************************************
+[WARNING]: An error occurred while running the lookup plugin 'ansible.builtin.file': Unable to access the file 'fake.yml'...
+ok: [localhost] => {
+    "msg": null
+}
+TASK [Missing file with errors=strict (default)] *******************************
+[ERROR]: Task failed: ... The lookup plugin 'ansible.builtin.file' failed: Unable to access the file 'fake.yml'...
+fatal: [localhost]: FAILED! => ...
+----
+
+== Exercise 5: A custom test plugin
+
+Ansible loads every `TestModule` class it finds in a `test_plugins/` directory next to the playbook. Its `tests()` method maps Jinja test names to Python functions.
+
+.test_plugins/blue.py
+[source,python]
+----
+# Ansible custom 'blue' test plugin definition.
+def is_blue(string):
+    ''' Return True if a valid CSS value of 'blue'. '''
+    blue_values = [
+        'blue',
+        '#0000ff',
+        '#00f',
+        'rgb(0,0,255)',
+        'rgb(0%,0%,100%)',
+    ]
+    if string in blue_values:
+        return True
+    else:
+        return False
+
+
+class TestModule(object):
+    ''' Return dict of custom jinja tests. '''
+
+    def tests(self):
+        return {
+            'blue': is_blue
+        }
+----
+
+.ex2.yml
+[source,yaml]
+----
+---
+- name: Verification of color
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    my_color: blue
+  tasks:
+    - name: Check if my_color is a form of blue
+      ansible.builtin.assert:
+        that: my_color is blue
+----
+
+[source,shell]
+----
+ansible-playbook ex2.yml
+ansible-playbook ex2.yml -e my_color='#00f'
+ansible-playbook ex2.yml -e my_color=red
+----
+
+[source,text]
+----
+"msg": "All assertions passed"
+"msg": "All assertions passed"
+fatal: [localhost]: FAILED! => {
+    "assertion": "my_color is blue",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "Assertion failed"
+}
+----
+
+Move `ex2.yml` to another directory and run it there. What happens, and why? (Lab 22 packages this plugin in a collection so every project can use it.)
+
+== Exercise 6: Passwords from local files
+
+This play creates a password hash file on the control node, once, and then creates the user `froggy` on every node with that hash.
+
+.users.yml
+[source,yaml]
+----
+---
+- name: Populate users
+  hosts: managed
+  gather_facts: false
+  vars:
+    user_list:
+      users:
+        - name: froggy
+          first: kermit
+          last: thefrog
+          uid: 2001
+  tasks:
+    - name: Generate password file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/password-{{ item.name }}"
+        content: "{{ 'redhat' | password_hash('sha512') }}"
+        mode: "0600"
+      loop: "{{ user_list.users }}"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Create the user
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        comment: "{{ item.first | capitalize }} {{ item.last | capitalize }}"
+        uid: "{{ item.uid }}"
+        password: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/password-' ~ item.name) }}"
+        state: present
+      loop: "{{ user_list.users }}"
+      become: true
+----
+
+[source,shell]
+----
+ansible-playbook users.yml
+ls -l password-froggy
+ansible managed -a 'getent passwd froggy'
+ssh node1 "echo redhat | su froggy -c whoami"
+----
+
+[source,text]
+----
+TASK [Generate password file] **************************************************
+changed: [node1 -> localhost] => (item={'name': 'froggy', ...})
+TASK [Create the user] *********************************************************
+changed: [node1] => (item={'name': 'froggy', ...})
+changed: [node2] => ...
+...
+node1 | CHANGED | rc=0 >>
+froggy:x:2001:2001:Kermit Thefrog:/home/froggy:/bin/bash
+...
+Password: froggy
+----
+
+`delegate_to: localhost` runs the task on the control node while the play targets `managed`. `run_once: true` runs it a single time instead of once per node.
+
+Now run the playbook a second time and look at the recap.
+
+.Question
+Both tasks report `changed` again. `password_hash` adds a random salt, so every run produces a different hash, a new file, and a new password on the nodes. Add `force: false` to the copy task (write the file only when it does not exist yet) and run twice more: the second run must show `changed=0`.
+
+WARNING: The password files are secrets in plain text on disk. Protect them (mode `0600`) and prefer Ansible Vault (Lab 17) for anything you commit to Git.
+
+== Challenge
+
+. Add a second user to `user_list` (`missy`, uid 2002) and run the playbook. How many password files exist now?
+. Add a test `red` to `test_plugins/blue.py` (accept `red`, `#ff0000`, `#f00`) and an assert that uses it.
+. Use the `ansible.builtin.fileglob` lookup with `query` to print every `*.yml` file in `~/lab21`.
+. Use `slurp` to read `/etc/os-release` from `node2` and print only the `PRETTY_NAME` line (hint: `b64decode`, `split('\n')`, `select('match', ...)`).
+
+== Clean up
+
+.cleanup.yml
+[source,yaml]
+----
+---
+- name: Remove the lab user
+  hosts: managed
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Remove froggy and the home directory
+      ansible.builtin.user:
+        name: froggy
+        state: absent
+        remove: true
+----
+
+[source,shell]
+----
+ansible-playbook cleanup.yml
+rm -f password-*
+----
+
+== What you practiced
+
+* `lookup` and `query` with the `file`, `template`, `pipe`, `lines`, and `fileglob` lookups.
+* Reading remote files with `slurp` and `b64decode`.
+* Controlling lookup failures with `errors=ignore|warn|strict`.
+* Writing a custom test plugin in `test_plugins/`.
+* `delegate_to: localhost`, `run_once`, and why random salts break idempotence.

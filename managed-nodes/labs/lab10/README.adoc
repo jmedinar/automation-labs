@@ -1,0 +1,477 @@
+= Lab 10: Privilege Escalation and Behavior Directives
+:toc:
+:icons: font
+
+Logging in and becoming root are two separate steps. In this lab you turn privilege escalation on
+from every place Ansible accepts it, prove which one wins, and then use the play keywords that
+change how a play runs: failure handling, batches, host order, throttling, and strategies.
+
+*Book:* Chapter 8. Playbooks (8.2 Privilege and behavior directives) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 50 minutes
+
+== Goals
+
+* See the difference between the login user and the become user.
+* Turn on `become` from the play, the task, the inventory, the command line, and the environment.
+* Prove the precedence order: a host's `ansible_become` beats `--become`.
+* Become a regular user, not only root.
+* Control failures with `ignore_errors`, `ignore_unreachable`, `any_errors_fatal`, and `max_fail_percentage`.
+* Run plays in batches (`serial`), in a chosen order (`order`), with `throttle` and different strategies.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab10 && cd ~/lab10
+ansible managed -m ansible.builtin.ping
+----
+
+All four nodes must answer `pong`. Your `~/.ansible.cfg` sets `become = false`, so nothing runs as
+root unless you ask for it.
+
+== Exercise 1: Login user versus become user
+
+`whoami` prints the account a command runs as. Run it with and without `-b` (`--become`):
+
+[source,shell]
+----
+ansible node1 -m ansible.builtin.command -a whoami
+ansible node1 -b -m ansible.builtin.command -a whoami
+----
+
+[source,text]
+----
+node1 | CHANGED | rc=0 >>
+student
+node1 | CHANGED | rc=0 >>
+root
+----
+
+Ansible logged in as `student` both times (`ansible_user` in the inventory). Only the second command
+asked `sudo` to run the module as `root`.
+
+Now do the same inside a playbook, with `become` on a single task:
+
+.become-levels.yml
+[source,yaml]
+----
+---
+- name: Compare login and privilege
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: Run as the login user
+      ansible.builtin.command: whoami
+      register: login_user
+      changed_when: false
+
+    - name: Run as root with become on the task
+      ansible.builtin.command: whoami
+      become: true
+      register: root_user
+      changed_when: false
+
+    - name: Show both users
+      ansible.builtin.debug:
+        msg: "Login: {{ login_user.stdout }} / become: {{ root_user.stdout }}"
+----
+
+[source,shell]
+----
+ansible-playbook become-levels.yml
+----
+
+[source,text]
+----
+TASK [Show both users] *********************************************************
+ok: [node1] => {
+    "msg": "Login: student / become: root"
+}
+----
+
+.Question
+Move `become: true` from the task to the play (next to `hosts:`). What does the first task print now?
+
+== Exercise 2: Every place that turns on become
+
+The book lists seven sources (8.2.1.1). Try the ones you have not used yet.
+
+The environment variable `ANSIBLE_BECOME`:
+
+[source,shell]
+----
+ANSIBLE_BECOME=true ansible node1 -m ansible.builtin.command -a whoami
+----
+
+The inventory. Type a small project inventory where `node2` refuses to escalate:
+
+.inventory.ini
+[source,ini]
+----
+[web]
+node1 ansible_host=10.8.0.11
+node2 ansible_host=10.8.0.12 ansible_become=false
+
+[web:vars]
+ansible_user=student
+----
+
+Run with `-b` on the command line:
+
+[source,shell]
+----
+ansible -i inventory.ini web -b -m ansible.builtin.command -a whoami
+----
+
+[source,text]
+----
+node2 | CHANGED | rc=0 >>
+student
+node1 | CHANGED | rc=0 >>
+root
+----
+
+`ansible_become` for a host is first in the precedence list, so it beats `-b` even when its value is
+`false`. The same is true for an extra var, which is a host variable too:
+
+[source,shell]
+----
+ansible node1 -b -e ansible_become=false -m ansible.builtin.command -a whoami
+----
+
+.Check your work
+Fill in the order from strongest to weakest: host variable, task keyword, play keyword, command line,
+environment variable, `ansible.cfg`, built-in default. Which of them did you prove in this exercise?
+
+== Exercise 3: Become a regular user
+
+`become_user` selects the account. It does not have to be `root`. This playbook creates `appuser` and
+then runs a command as that user:
+
+.become-user.yml
+[source,yaml]
+----
+---
+- name: Become a regular user
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: Create the appuser account
+      ansible.builtin.user:
+        name: appuser
+        state: present
+      become: true
+
+    - name: Run a command as appuser
+      ansible.builtin.command: whoami
+      become: true
+      become_user: appuser
+      register: app_whoami
+      changed_when: false
+
+    - name: Show the user
+      ansible.builtin.debug:
+        var: app_whoami.stdout
+----
+
+[source,shell]
+----
+ansible-playbook become-user.yml
+----
+
+The second task fails:
+
+[source,text]
+----
+fatal: [node1]: FAILED! => {... "msg": "Task failed: Failed to set permissions on the temporary
+files Ansible needs to create when becoming an unprivileged user ..."}
+----
+
+Ansible copies the module to a temporary file owned by `student`. To let `appuser` read it, Ansible
+uses `setfacl`, which comes in the `acl` package. Install it and run again:
+
+[source,shell]
+----
+ansible node1 -b -m ansible.builtin.dnf -a 'name=acl state=present'
+ansible-playbook become-user.yml
+----
+
+[source,text]
+----
+ok: [node1] => {
+    "app_whoami.stdout": "appuser"
+}
+----
+
+List the become methods your control node knows:
+
+[source,shell]
+----
+ansible-doc -t become -l
+----
+
+== Exercise 4: When a task fails
+
+By default a failed host leaves the play and the other hosts continue (8.2.2.1).
+
+.failures.yml
+[source,yaml]
+----
+---
+- name: Failure handling
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Fail only on node2
+      ansible.builtin.command: /bin/false
+      when: inventory_hostname == 'node2'
+      changed_when: false
+
+    - name: Who is still in the play
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} is still here"
+----
+
+[source,shell]
+----
+ansible-playbook failures.yml
+----
+
+`node2` fails and the second task runs only on `node1`, `node3`, and `node4`. Now change the play
+three times and run it after each change:
+
+. Add `ignore_errors: true` to the failing task. Output shows `...ignoring` and `node2` stays.
+. Remove it and add `any_errors_fatal: true` to the play (next to `hosts:`). The whole play stops:
+  no host runs the second task.
+. Replace it with `max_fail_percentage: 25` on the play and make the task fail on two hosts:
+  `when: inventory_hostname in ['node1', 'node2']`. Two of four hosts is 50%, more than 25%, so
+  Ansible prints `NO MORE HOSTS LEFT`.
+
+`force_handlers: true` belongs to the same family: it runs notified handlers even after a failure.
+You use it in the handlers lab.
+
+== Exercise 5: When a host is unreachable
+
+Add a host that does not exist and keep the play running anyway:
+
+.unreachable.ini
+[source,ini]
+----
+[managed]
+node1 ansible_host=10.8.0.11
+ghost ansible_host=10.8.0.99
+
+[managed:vars]
+ansible_user=student
+ansible_ssh_common_args='-o ConnectTimeout=3'
+----
+
+.unreachable.yml
+[source,yaml]
+----
+---
+- name: Keep going when a host is down
+  hosts: managed
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Check the connection
+      ansible.builtin.ping:
+
+    - name: Runs on every host, even after ghost was unreachable
+      ansible.builtin.debug:
+        msg: "Next task on {{ inventory_hostname }}"
+----
+
+[source,shell]
+----
+ansible-playbook -i unreachable.ini unreachable.yml
+----
+
+[source,text]
+----
+fatal: [ghost]: UNREACHABLE! => {...}
+...ignoring
+...
+ghost   : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1
+node1   : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+----
+
+Remove `ignore_unreachable: true` and run again. What happens to `ghost` after the first task?
+
+== Exercise 6: Batches and host order
+
+`serial` runs the whole play on a few hosts before it starts the next batch. `order` decides which
+hosts go first.
+
+.batches.yml
+[source,yaml]
+----
+---
+- name: Rolling batches of two hosts
+  hosts: managed
+  gather_facts: false
+  serial: 2
+  order: reverse_sorted
+  tasks:
+    - name: First step
+      ansible.builtin.debug:
+        msg: "Step 1 on {{ inventory_hostname }}"
+
+    - name: Second step
+      ansible.builtin.debug:
+        msg: "Step 2 on {{ inventory_hostname }}"
+----
+
+[source,shell]
+----
+ansible-playbook batches.yml
+----
+
+[source,text]
+----
+PLAY [Rolling batches of two hosts] ********************************************
+TASK [First step] ... node4, node3
+TASK [Second step] ... node4, node3
+PLAY [Rolling batches of two hosts] ********************************************
+TASK [First step] ... node2, node1
+TASK [Second step] ... node2, node1
+----
+
+The play header prints once per batch. Try `order: sorted`, `order: shuffle`, and `serial: 1`.
+
+The book's rolling update (8.2.2.6) puts these keywords together. Type it with a real package:
+
+.rolling.yml
+[source,yaml]
+----
+---
+- name: Upgrade application with failure tolerance
+  hosts: managed
+  become: true
+  serial: 2
+  max_fail_percentage: 25
+  ignore_unreachable: true
+  tasks:
+    - name: Install the latest httpd
+      ansible.builtin.dnf:
+        name: httpd
+        state: latest
+----
+
+[source,shell]
+----
+ansible-playbook rolling.yml
+----
+
+== Exercise 7: Throttle, local connection, and strategies
+
+`throttle` limits how many hosts run one task at the same time. The second play uses
+`connection: local`, so it runs on the control node without SSH.
+
+.throttle.yml
+[source,yaml]
+----
+---
+- name: Throttle one task
+  hosts: managed
+  gather_facts: false
+  tasks:
+    - name: Only one host at a time runs this task
+      ansible.builtin.command: sleep 2
+      throttle: 1
+      changed_when: false
+
+    - name: All hosts at once again
+      ansible.builtin.command: sleep 2
+      changed_when: false
+
+- name: Work on the control node itself
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Where am I
+      ansible.builtin.command: hostname
+      register: local_name
+      changed_when: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "This play ran on {{ local_name.stdout }}"
+----
+
+Run it with the task timer callback so you can compare the two `sleep` tasks:
+
+[source,shell]
+----
+ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks ansible-playbook throttle.yml
+----
+
+The throttled task takes about four times longer. The last play prints `control`.
+
+Now compare strategies. Each host sleeps a random number of seconds:
+
+.strategy.yml
+[source,yaml]
+----
+---
+- name: Hosts that finish at their own pace
+  hosts: managed
+  gather_facts: false
+  strategy: linear
+  tasks:
+    - name: Sleep a random time
+      ansible.builtin.command: "sleep {{ 4 | random(start=1) }}"
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} finished"
+----
+
+[source,shell]
+----
+ansible-playbook strategy.yml
+sed -i 's/strategy: linear/strategy: free/' strategy.yml
+ansible-playbook strategy.yml
+----
+
+With `linear`, `Report` starts only after every host finished sleeping. With `free`, a fast host prints
+its `Report` while the others are still sleeping, so the task headers repeat. `ansible-lint` warns
+about `strategy: free` for that reason: the output is harder to read.
+
+List every keyword your Ansible version accepts:
+
+[source,shell]
+----
+ansible-doc -t keyword -l | grep -E '^(serial|order|throttle|strategy|ignore_|any_errors|max_fail)'
+----
+
+== Challenge
+
+. Write a playbook where `become` is `true` on the play but one task must still run as `student`.
+. Use `serial: [1, 2, "100%"]` and predict the batches before you run it.
+. Combine `run_once: true` with a task in `batches.yml`. How many times does it run with `serial: 2`?
+. Set `become = true` in a project `ansible.cfg` (remember it replaces `~/.ansible.cfg`: copy the
+  `inventory` and `private_key_file` lines too) and run `whoami` without `-b`.
+
+== Clean up
+
+You created `appuser`, installed `acl`, and upgraded `httpd`. Recreate clean nodes:
+
+[source,shell]
+----
+nodectl reset
+----
+
+== What you practiced
+
+* Login (`ansible_user`) and privilege (`become`, `become_user`) are separate steps.
+* `become` can come from the host, the task, the play, `-b`, `ANSIBLE_BECOME`, or `ansible.cfg`; the host variable wins.
+* Becoming a non-root user needs `acl` on the managed node.
+* `ignore_errors`, `ignore_unreachable`, `any_errors_fatal`, and `max_fail_percentage` decide what a failure does.
+* `serial`, `order`, `throttle`, `connection: local`, and `strategy` decide how and where tasks run.

@@ -1,0 +1,301 @@
+= Lab 1: Installing Ansible
+:toc:
+:icons: font
+
+Your control node already has Ansible, because the lab setup installed it. In this lab you install Ansible yourself on three clean machines, using every method from the book: the distribution package manager, pipx, and pip. You finish knowing which method gives which version, and how to find out which `ansible` your shell is running.
+
+*Book:* Chapter 2. Installing Ansible (2.1-2.5) +
+*Environment:* lab1 (fedora, ubuntu, opensuse: clean nodes, no Ansible) +
+*Time:* about 45 minutes
+
+== Goals
+
+* Install `ansible-core` and the `ansible` community package with dnf, apt, and zypper.
+* Install Ansible as your own user with pipx and with pip.
+* Read `ansible --version` and know which installation is running.
+* Understand why managed nodes do not need Ansible.
+
+== Before you start
+
+Start the lab nodes and log in to the first one:
+
+[source,shell]
+----
+nodectl start lab1
+nodectl status
+nodectl ssh fedora
+----
+
+Every node is a fresh server with Python 3, `sudo`, and the account `student` (password `student`). None of them has Ansible:
+
+[source,shell]
+----
+ansible --version
+----
+
+[source,text]
+----
+-bash: ansible: command not found
+----
+
+TIP: Keep two terminals open: one on the control node and one on the lab node. Type `exit` to leave a node. Each node can install software because it reaches the distribution mirrors through the lab network.
+
+== Exercise 1: Fedora with dnf
+
+The package manager is the simplest method. The versions come from the distribution repositories, and `dnf upgrade` keeps them up to date (book 2.2).
+
+On the *fedora* node:
+
+[source,shell]
+----
+sudo dnf install -y ansible-core
+ansible --version
+----
+
+[source,text]
+----
+ansible [core 2.x.y]
+  config file = /etc/ansible/ansible.cfg
+  configured module search path = ['/home/student/.ansible/plugins/modules', ...]
+  ansible python module location = /usr/lib/python3.x/site-packages/ansible
+  ansible collection location = /home/student/.ansible/collections:/usr/share/ansible/collections
+  executable location = /usr/bin/ansible
+  python version = 3.x.y (...)
+  jinja version = 3.x.y
+  pyyaml version = 6.x (with libyaml v0.2.5)
+----
+
+Read the output line by line. You will use it every time something loads from the wrong place:
+
+* `config file` is the `ansible.cfg` this run uses (Lab 4 is about this line).
+* `executable location` is the program your shell found.
+* `python version` is the interpreter Ansible itself runs on, on the control node.
+
+`ansible-core` is the engine plus the `ansible.builtin` collection. The `ansible` package adds a curated set of collections on top:
+
+[source,shell]
+----
+ansible-galaxy collection list | wc -l
+sudo dnf install -y ansible
+ansible-galaxy collection list | wc -l
+ansible-galaxy collection list community.general
+----
+
+.Check your work
+* How many lines did `ansible-galaxy collection list` print before and after installing `ansible`?
+* Does `ansible --version` change after installing `ansible`? (The engine is still `ansible-core`.)
+
+Remove both packages before you try the next method:
+
+[source,shell]
+----
+sudo dnf remove -y ansible ansible-core
+----
+
+== Exercise 2: Fedora with pipx
+
+pipx installs a Python application into its own virtual environment under your home directory, and puts its commands on your PATH in `~/.local/bin`. It needs no root access and cannot break the system Python (book 2.1).
+
+[source,shell]
+----
+sudo dnf install -y pipx
+pipx install ansible-core
+pipx ensurepath
+source ~/.bashrc
+ansible --version | grep -E 'core|executable|python version'
+pipx list
+----
+
+[source,text]
+----
+ansible [core 2.x.y]
+  executable location = /home/student/.local/bin/ansible
+  python version = 3.x.y (...) [/home/student/.local/share/pipx/venvs/ansible-core/bin/python]
+----
+
+Compare this version with the one dnf installed. PyPI usually has a newer release than the distribution repository.
+
+Add an extra Python library to the same environment, then pin an older release:
+
+[source,shell]
+----
+pipx inject ansible-core argcomplete
+pipx uninstall ansible-core
+pipx install 'ansible-core<2.19'
+ansible --version | head -1
+pipx uninstall ansible-core
+----
+
+NOTE: `pipx install --include-deps ansible` installs the full community package. It is a large download, so this lab uses `ansible-core`.
+
+== Exercise 3: Fedora with pip
+
+pip installs into the system Python's user directory, `~/.local`, with `--user`. The book recommends pipx or a virtual environment instead, and this exercise shows why. Fedora does not even ship pip by default:
+
+[source,shell]
+----
+python3 -m pip --version
+sudo dnf install -y python3-pip
+python3 -m pip install --user ansible-core
+ansible --version | grep -E 'core|executable'
+python3 -m pip show ansible-core
+----
+
+The cleaner alternative is a virtual environment that you activate when you need it:
+
+[source,shell]
+----
+python3 -m pip uninstall -y ansible-core
+python3 -m venv ~/ansible-venv
+source ~/ansible-venv/bin/activate
+pip install ansible-core
+ansible --version | grep executable
+deactivate
+type -a ansible
+----
+
+.Check your work
+After `deactivate`, why does `type -a ansible` print nothing?
+
+[source,shell]
+----
+rm -rf ~/ansible-venv
+exit
+----
+
+== Exercise 4: Ubuntu with apt, the PPA, and pipx
+
+Log in to the Ubuntu node. Ubuntu starts with an empty package cache, so refresh it first (book 2.3):
+
+[source,shell]
+----
+nodectl ssh ubuntu
+sudo apt update
+sudo apt install -y ansible-core
+ansible --version | head -1
+----
+
+The Ubuntu archive often lags behind. The Ansible PPA publishes newer builds:
+
+[source,shell]
+----
+sudo apt purge -y ansible-core && sudo apt autoremove -y
+sudo apt install -y software-properties-common
+sudo add-apt-repository --yes --update ppa:ansible/ansible
+sudo apt install -y ansible
+ansible --version | head -1
+----
+
+Now try pip with `--user`, exactly as it works on Fedora:
+
+[source,shell]
+----
+sudo apt install -y python3-pip
+python3 -m pip install --user ansible-core
+----
+
+[source,text]
+----
+error: externally-managed-environment
+...
+----
+
+Ubuntu marks its system Python as *externally managed* (PEP 668), so pip refuses to change it. This is what pipx and virtual environments are for:
+
+[source,shell]
+----
+sudo apt install -y pipx
+pipx install ansible-core
+pipx ensurepath && source ~/.bashrc
+type -a ansible
+ansible --version | grep -E 'core|executable'
+----
+
+.Check your work
+`type -a ansible` lists two programs now: one from apt and one from pipx. Which one runs, and why? (Look at the order of the directories in `echo $PATH`.)
+
+[source,shell]
+----
+exit
+----
+
+== Exercise 5: openSUSE with zypper
+
+On openSUSE the method is the same with zypper (book 2.4). pip and pipx are packaged for a specific Python version, so their names include it:
+
+[source,shell]
+----
+nodectl ssh opensuse
+sudo zypper install -y ansible-core
+ansible --version | head -1
+sudo zypper install -y ansible
+rpm -q ansible ansible-core
+sudo zypper remove -y -u ansible ansible-core
+zypper search pipx
+sudo zypper install -y python313-pipx
+pipx install ansible-core
+pipx ensurepath && source ~/.bashrc
+ansible --version | grep -E 'core|executable'
+exit
+----
+
+== Exercise 6: Compare and confirm
+
+Fill in this table from your own output:
+
+[cols="1,1,2,2",options="header"]
+|===
+| Node | Method | ansible-core version | executable location
+| fedora | dnf | |
+| fedora | pipx | |
+| ubuntu | apt (archive) | |
+| ubuntu | apt (PPA) | |
+| ubuntu | pipx | |
+| opensuse | zypper | |
+| opensuse | pipx | |
+|===
+
+A node with Ansible is a control node. Run a first module against itself with the implicit `localhost`:
+
+[source,shell]
+----
+nodectl ssh ubuntu
+ansible localhost -m ansible.builtin.ping
+ansible localhost -m ansible.builtin.setup -a 'filter=ansible_distribution*'
+exit
+----
+
+Back on the *control* node, check that Ansible can manage the three nodes, including the ones where you removed Ansible:
+
+[source,shell]
+----
+ansible-inventory --graph
+ansible managed -m ansible.builtin.ping
+ansible managed -m ansible.builtin.command -a 'which ansible'
+----
+
+.Check your work
+The ping succeeds on every node, even where `which ansible` fails. Managed nodes only need SSH, Python, and a user account. Ansible runs on the control node (book 3.4).
+
+== Challenge
+
+. On the fedora node, install ansible-core with dnf *and* pipx at the same time. Use `type -a`, `hash -r`, and `echo $PATH` to explain which one runs.
+. Install the newest `ansible-core` on the ubuntu node in a virtual environment at `~/venvs/ansible`, and create an alias that activates it.
+. On the control node, run `rpm -qf $(which ansible)` and `pipx list`. How was Ansible installed on *your* control node?
+
+== Clean up
+
+The nodes now have packages and files that the next lab does not expect. Remove them:
+
+[source,shell]
+----
+nodectl destroy lab1
+----
+
+== What you practiced
+
+* Installing Ansible with dnf, apt (archive and PPA), and zypper.
+* Installing per-user copies with pipx and pip, and using a virtual environment.
+* Reading `ansible --version`: version, config file, executable, and Python.
+* Finding which `ansible` runs when several are installed (`type -a`, PATH order).
+* Telling apart a control node, which needs Ansible, from a managed node, which does not.

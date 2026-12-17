@@ -1,0 +1,29 @@
+# Description: Ansible connectivity: one node without your SSH key (password: student)
+#
+# Each lab directory holds a compose.yml (the containers) and usually an
+# inventory.ini (what students point Ansible at). nodectl reads the node names
+# and addresses for /etc/hosts from container_name and ipv4_address below, so
+# keep the inventory's ansible_host values equal to the ipv4_address values.
+# nodectl starts it with: podman-compose -p lab2 -f compose.yml up -d
+#
+# LAB_SSH_KEY=absent removes the baked-in lab key at boot: students set up the key.
+
+x-podman:
+  in_pod: false   # every node needs its own IP address, so no shared pod
+
+services:
+  server1:
+    image: localhost/lab-node-fedora:latest
+    container_name: server1
+    hostname: server1
+    environment:
+      LAB_SSH_KEY: absent   # no key: the student installs one
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"   # let non-root users ping
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.31
+
+networks:
+  labnet:
+    external: true   # created by nodectl (10.8.0.0/24)

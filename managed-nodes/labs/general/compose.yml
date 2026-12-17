@@ -1,8 +1,9 @@
 # Description: Four identical Fedora managed nodes (node1-node4)
 #
-# Each lab directory holds a compose.yml (the containers) and an inventory.ini
-# (what students point Ansible at). Keep the two in sync: the inventory's
-# ansible_host values must match the ipv4_address values below.
+# Each lab directory holds a compose.yml (the containers) and usually an
+# inventory.ini (what students point Ansible at). nodectl reads the node names
+# and addresses for /etc/hosts from container_name and ipv4_address below, so
+# keep the inventory's ansible_host values equal to the ipv4_address values.
 # nodectl starts it with: podman-compose -p general -f compose.yml up -d
 
 x-podman:
@@ -10,7 +11,7 @@ x-podman:
 
 services:
   node1:
-    image: localhost/lab-node:latest
+    image: localhost/lab-node-fedora:latest
     container_name: node1
     hostname: node1
     sysctls:
@@ -20,7 +21,7 @@ services:
         ipv4_address: 10.8.0.11
 
   node2:
-    image: localhost/lab-node:latest
+    image: localhost/lab-node-fedora:latest
     container_name: node2
     hostname: node2
     sysctls:
@@ -30,7 +31,7 @@ services:
         ipv4_address: 10.8.0.12
 
   node3:
-    image: localhost/lab-node:latest
+    image: localhost/lab-node-fedora:latest
     container_name: node3
     hostname: node3
     sysctls:
@@ -40,7 +41,7 @@ services:
         ipv4_address: 10.8.0.13
 
   node4:
-    image: localhost/lab-node:latest
+    image: localhost/lab-node-fedora:latest
     container_name: node4
     hostname: node4
     sysctls:

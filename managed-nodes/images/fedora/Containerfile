@@ -1,8 +1,9 @@
-# Managed-node image for the Ansible lab.
+# Managed-node image for the Ansible lab: Fedora.
 #
-# Built on the control node by `nodectl build`. The build context must contain an
-# `authorized_keys` file: nodectl copies ~/.ssh/id_ansible_ed25519.pub there first,
-# so every node accepts the student's lab key without any extra setup.
+# Built on the control node by `nodectl build fedora` as localhost/lab-node-fedora.
+# The build context is ~/.lab/managed-nodes, which must contain an `authorized_keys`
+# file: nodectl copies ~/.ssh/id_ansible_ed25519.pub there first, so every node
+# accepts the student's lab key without any extra setup.
 #
 # The containers run systemd as PID 1, so they behave like small servers
 # (services, journald, sshd), which is what the Ansible exercises expect.
@@ -36,6 +37,29 @@ RUN systemctl enable sshd.service && \
     systemctl mask systemd-logind.service getty.target console-getty.service \
         systemd-udevd.service systemd-resolved.service systemd-firstboot.service \
         systemd-oomd.service systemd-oomd.socket
+
+# Labs that teach SSH key setup start a node with LAB_SSH_KEY=absent (compose
+# "environment:"). This unit then removes the baked-in key before sshd starts.
+COPY --chmod=0755 <<'EOF' /usr/local/sbin/lab-node-options
+#!/bin/sh
+# Apply lab options passed as container environment variables.
+if tr '\000' '\n' </proc/1/environ | grep -qx 'LAB_SSH_KEY=absent'; then
+    rm -f /home/student/.ssh/authorized_keys
+fi
+EOF
+COPY <<'EOF' /etc/systemd/system/lab-node-options.service
+[Unit]
+Description=Apply lab options from the container environment
+Before=sshd.service ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lab-node-options
+
+[Install]
+WantedBy=multi-user.target
+EOF
+RUN systemctl enable lab-node-options.service
 
 EXPOSE 22
 STOPSIGNAL SIGRTMIN+3

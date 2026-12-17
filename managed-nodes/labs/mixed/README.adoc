@@ -1,0 +1,51 @@
+= Mixed Distribution Lab Environment
+:toc:
+:icons: font
+
+The `mixed` environment has one managed node per Linux distribution family. Use it for exercises where the result depends on the host: facts, conditionals, and plays that must install the same service on different distributions.
+
+*Environment:* mixed (fedora, centos, ubuntu, opensuse) +
+*Used by:* Lab 14 (Facts), Lab 16 (Conditionals and loops), Lab 24 (Capstone)
+
+== Nodes
+
+[cols="1,1,2,1,1",options="header"]
+|===
+| Inventory hostname | Address | Distribution | `os_family` | Package manager
+| fedora | 10.8.0.71 | Fedora | RedHat | dnf
+| centos | 10.8.0.72 | CentOS Stream 10 | RedHat | dnf
+| ubuntu | 10.8.0.73 | Ubuntu 24.04 LTS | Debian | apt
+| opensuse | 10.8.0.74 | openSUSE Leap 16 | Suse | zypper
+|===
+
+Every node runs systemd and sshd. The account `student` (password `student`) trusts your lab key and has passwordless `sudo`.
+
+== Start and check
+
+[source,shell]
+----
+nodectl start mixed
+nodectl status
+ansible managed -m ansible.builtin.ping
+ansible managed -m ansible.builtin.setup -a 'filter=ansible_os_family'
+----
+
+.~/.lab/inventory.ini
+[source,ini]
+----
+[managed]
+fedora ansible_host=10.8.0.71
+centos ansible_host=10.8.0.72
+ubuntu ansible_host=10.8.0.73
+opensuse ansible_host=10.8.0.74
+
+[managed:vars]
+ansible_user=student
+----
+
+== Differences to keep in mind
+
+* *Package names differ.* The Apache web server is `httpd` on Fedora and CentOS, and `apache2` on Ubuntu and openSUSE. The service has the same name as the package.
+* *Ubuntu starts with an empty package cache.* Refresh it before installing anything: `update_cache: true` with `ansible.builtin.apt`, or `sudo apt update` by hand.
+* *openSUSE uses zypper.* `ansible.builtin.package` picks the right package manager for you, and `community.general.zypper` gives you every zypper option.
+* *Python versions differ.* `ansible managed -m ansible.builtin.setup -a 'filter=ansible_python_version'` shows each one. All nodes have `/usr/bin/python3`, which `~/.ansible.cfg` sets as the interpreter.

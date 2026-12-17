@@ -1,0 +1,527 @@
+= Lab 12: Variables and Precedence
+:toc:
+:icons: font
+
+Variables make one playbook fit many hosts. In this lab you use simple values, lists, and
+dictionaries, put variables in the inventory and in `group_vars/` and `host_vars/`, pass them on the
+command line, read the magic variables Ansible sets for you, and finally build the precedence
+project from the book to watch one variable win over all the others.
+
+*Book:* Chapter 9. Variables (9.1 to 9.4) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 60 minutes
+
+== Goals
+
+* Use variables, list items, dictionary keys, and simple filters.
+* Define variables on a host line, in `[group:vars]`, and in `group_vars/` and `host_vars/` files.
+* Read another host's variables with `hostvars`.
+* Use play `vars`, `vars_files`, `vars_prompt`, and the three forms of `-e`.
+* Use magic variables: `inventory_hostname`, `group_names`, `groups`, `playbook_dir`, `ansible_play_hosts`.
+* Prove the variable precedence order by removing one source at a time.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab12 && cd ~/lab12
+ansible managed -m ansible.builtin.ping
+----
+
+== Exercise 1: Values, lists, and dictionaries
+
+Type the book's first variables playbook (9.2.2). It runs on the control node only.
+
+.var-example1.yml
+[source,yaml]
+----
+---
+- name: Using variables
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    user: joe
+    packages:
+      - httpd
+      - postgresql-server
+    app:
+      name: web
+      port: 8080
+  tasks:
+    - name: Show a simple variable
+      ansible.builtin.debug:
+        msg: "User is {{ user }}"
+
+    - name: Show a list item
+      ansible.builtin.debug:
+        msg: "First package is {{ packages[0] }}"
+
+    - name: Entire list
+      ansible.builtin.debug:
+        msg: "Packages: {{ packages }}"
+
+    - name: List length
+      ansible.builtin.debug:
+        msg: "Number of packages: {{ packages | length }}"
+
+    - name: Show dictionary values
+      ansible.builtin.debug:
+        msg: "App {{ app.name }} listens on {{ app['port'] }}"
+
+    - name: Show a filtered value
+      ansible.builtin.debug:
+        msg: "{{ user | upper }}"
+
+    - name: Concatenate values from different variables
+      ansible.builtin.debug:
+        msg: "{{ user }} is a {{ user_type | default('user') }} running the app {{ app['name'] }} on port {{ app['port'] }}."
+----
+
+[source,shell]
+----
+ansible-playbook -i localhost, var-example1.yml
+ansible-playbook -i localhost, var-example1.yml -e user_type=admin
+----
+
+[source,text]
+----
+    "msg": "User is joe"
+    "msg": "First package is httpd"
+    "msg": "Packages: ['httpd', 'postgresql-server']"
+    "msg": "Number of packages: 2"
+    "msg": "App web listens on 8080"
+    "msg": "JOE"
+    "msg": "joe is a user running the app web on port 8080."
+----
+
+With `-e user_type=admin` the last line says `joe is a admin ...`: `default()` is used only while the
+variable is undefined.
+
+.Question
+Change `{{ packages[0] }}` to `{{ packages[-1] }}` and `{{ app.name }}` to `{{ app.version }}`. Which
+one fails, and what does the error say?
+
+== Exercise 2: Inventory variables, group_vars, and host_vars
+
+Build a project inventory for the four nodes with two groups. Variables go on a host line, in
+`[group:vars]`, and in YAML files named after a group or a host.
+
+[source,shell]
+----
+mkdir -p ~/lab12/project/group_vars ~/lab12/project/host_vars && cd ~/lab12/project
+----
+
+.inventory.ini
+[source,ini]
+----
+[web]
+node1 ansible_host=10.8.0.11 http_port=8080
+node2 ansible_host=10.8.0.12
+
+[db]
+node3 ansible_host=10.8.0.13
+node4 ansible_host=10.8.0.14
+
+[web:vars]
+http_port=80
+app_role=frontend
+
+[all:vars]
+ansible_user=student
+----
+
+.group_vars/db.yml
+[source,yaml]
+----
+---
+app_role: database
+db_port: 5432
+----
+
+.host_vars/node4.yml
+[source,yaml]
+----
+---
+db_port: 5433
+----
+
+.show-vars.yml
+[source,yaml]
+----
+---
+- name: Show inventory variables
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Show the role and port of each host
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} is a {{ app_role }} on port {{ http_port | default(db_port) }}"
+
+    - name: Read a variable of another host
+      ansible.builtin.debug:
+        msg: "node4 database port is {{ hostvars['node4']['db_port'] }}"
+      when: inventory_hostname == 'node1'
+----
+
+Look at the variables before you run anything, then run the play:
+
+[source,shell]
+----
+ansible-inventory -i inventory.ini --graph --vars
+ansible-inventory -i inventory.ini --host node4
+ansible-playbook -i inventory.ini show-vars.yml
+----
+
+[source,text]
+----
+    "msg": "node1 is a frontend on port 8080"
+    "msg": "node2 is a frontend on port 80"
+    "msg": "node3 is a database on port 5432"
+    "msg": "node4 is a database on port 5433"
+    "msg": "node4 database port is 5433"
+----
+
+.Check your work
+* Why does node1 use 8080 and node2 use 80? (Host variables beat group variables.)
+* Which file gave node4 its `db_port`? Which one gave node3 its `db_port`?
+
+== Exercise 3: Play variables and extra variables
+
+A play can define its own variables, load them from a file, or ask for them. Back in `~/lab12`:
+
+[source,shell]
+----
+cd ~/lab12 && mkdir -p vars
+----
+
+.vars/app.yml
+[source,yaml]
+----
+---
+app_name: inventory-api
+app_port: 8080
+----
+
+.play-vars.yml
+[source,yaml]
+----
+---
+- name: Variables that belong to the play
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    app_user: joe
+  vars_files:
+    - vars/app.yml
+  vars_prompt:
+    - name: release
+      prompt: Release version
+      private: false
+  tasks:
+    - name: Show the values
+      ansible.builtin.debug:
+        msg: "{{ app_user }} deploys {{ app_name }} release {{ release }} on port {{ app_port }}"
+----
+
+Run it and type `2.1` at the prompt. Then pass `release` with `-e` in its three forms: the prompt
+disappears because the value already exists.
+
+.data.yml
+[source,yaml]
+----
+release: "5.0"
+users:
+  bjones:
+    first_name: Bob
+    last_name: Jones
+    home_dir: /users/bjones
+  acook:
+    first_name: Anne
+    last_name: Cook
+    home_dir: /users/acook
+----
+
+[source,shell]
+----
+ansible-playbook play-vars.yml
+ansible-playbook play-vars.yml -e release=3.0
+ansible-playbook play-vars.yml -e '{"release": "4.0", "app_port": 9090}'
+ansible-playbook play-vars.yml -e @data.yml
+ansible localhost -m ansible.builtin.debug -a 'msg="{{ users.acook.first_name }} lives in {{ users["acook"]["home_dir"] }}"' -e @data.yml
+----
+
+[source,text]
+----
+    "msg": "joe deploys inventory-api release 3.0 on port 8080"
+    "msg": "joe deploys inventory-api release 4.0 on port 9090"
+    "msg": "joe deploys inventory-api release 5.0 on port 8080"
+    "msg": "Anne lives in /users/acook"
+----
+
+The JSON form changed `app_port` even though `vars/app.yml` sets it: extra variables beat every
+other source.
+
+== Exercise 4: Magic variables
+
+Ansible sets some names for you (9.3.5). Run this against the project inventory from Exercise 2:
+
+.project/magic.yml
+[source,yaml]
+----
+---
+- name: Demonstrate magic variables
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Show who I am and where I belong
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} is in {{ group_names }}"
+
+    - name: Show the whole picture once
+      ansible.builtin.debug:
+        msg:
+          - "Groups: {{ groups }}"
+          - "Hosts in this play: {{ ansible_play_hosts }}"
+          - "Playbook directory: {{ playbook_dir }}"
+      run_once: true
+----
+
+[source,shell]
+----
+cd ~/lab12/project
+ansible-playbook -i inventory.ini magic.yml --limit 'node1,node3'
+----
+
+[source,text]
+----
+    "msg": "node1 is in ['web']"
+    "msg": "node3 is in ['db']"
+        "Groups: {'all': ['node1', 'node2', 'node3', 'node4'], 'ungrouped': [], 'web': ['node1', 'node2'], 'db': ['node3', 'node4']}",
+        "Hosts in this play: ['node1', 'node3']",
+        "Playbook directory: /home/student/lab12/project"
+----
+
+`groups` always shows the whole inventory; `ansible_play_hosts` shows only the hosts left after
+`--limit`.
+
+== Exercise 5: Watch one variable win
+
+This is the practice project from book 9.4.1. Every source sets `my_var` to a message that names the
+source. The two hosts use `ansible_connection=local`, so the project runs on the control node.
+
+[source,text]
+----
+practice/
+├── ansible.cfg
+├── playbook.yml
+├── varfile.yml
+├── included_vars.yml
+├── group_vars/web.yml
+├── host_vars/serverA.yml
+├── inventory/
+│   ├── hosts
+│   ├── group_vars/web
+│   └── host_vars/serverA, serverB
+└── roles/
+    ├── common/{defaults,vars,tasks}/main.yml
+    └── simple/{defaults,vars,tasks}/main.yml
+----
+
+[source,shell]
+----
+mkdir -p ~/lab12/practice && cd ~/lab12/practice
+mkdir -p group_vars host_vars inventory/group_vars inventory/host_vars \
+  roles/common/{defaults,vars,tasks} roles/simple/{defaults,vars,tasks}
+----
+
+This project has its own `ansible.cfg`. It replaces `~/.ansible.cfg` completely while you work in
+this directory, which is fine because nothing here uses SSH.
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+inventory = inventory
+roles_path = roles
+host_key_checking = false
+interpreter_python = auto_silent
+----
+
+.inventory/hosts
+[source,ini]
+----
+[web]
+serverA ansible_connection=local
+serverB ansible_connection=local
+----
+
+Now the variable files. Each one is two lines: `---` and `my_var: "<message>"`.
+
+[cols="2,5",options="header"]
+|===
+| File | my_var value
+| inventory/group_vars/web | `"Hello from inventory group_vars/web. Next: remove my_var here."`
+| inventory/host_vars/serverA | `"Hello from inventory host_vars/serverA. Next: remove my_var here."`
+| inventory/host_vars/serverB | `"Hello from inventory host_vars/serverB. Next: remove my_var here."`
+| group_vars/web.yml | `"Hello from playbook group_vars/web.yml. Next: remove my_var here."`
+| host_vars/serverA.yml | `"Hello from playbook host_vars/serverA.yml. Next: remove my_var here."`
+| varfile.yml | `"Hello from vars_files (varfile.yml). Next: remove my_var here or drop vars_files."`
+| included_vars.yml | `"Hello from include_vars (included_vars.yml). Next: remove this task or my_var here."`
+| roles/common/defaults/main.yml | `"Hello from role defaults (roles/common/defaults). Next: remove my_var here."`
+| roles/common/vars/main.yml | `"Hello from role vars (roles/common/vars). Next: remove my_var here."`
+| roles/simple/defaults/main.yml | `"Hello from simple role defaults. Next: remove my_var here."`
+| roles/simple/vars/main.yml | `"Hello from simple role vars. Next: remove my_var here."`
+|===
+
+For example:
+
+.inventory/group_vars/web
+[source,yaml]
+----
+---
+my_var: "Hello from inventory group_vars/web. Next: remove my_var here."
+----
+
+The task file of each role prints the value:
+
+.roles/common/tasks/main.yml
+[source,yaml]
+----
+---
+- name: Print my_var inside the common role
+  ansible.builtin.debug:
+    msg: "{{ my_var }}"
+----
+
+.roles/simple/tasks/main.yml
+[source,yaml]
+----
+---
+- name: Print my_var inside the simple role
+  ansible.builtin.debug:
+    msg: "{{ my_var }}"
+----
+
+.playbook.yml
+[source,yaml]
+----
+---
+# Variable precedence practice.
+# Every source sets the same key: my_var.
+# Each value names its source. Remove the winning source, run again, and watch
+# the next lower source appear.
+- name: Variable precedence practice
+  hosts: serverA
+  gather_facts: false
+  vars:
+    my_var: "Hello from play vars. Next: remove my_var under play vars."
+  vars_files:
+    - varfile.yml
+  roles:
+    - role: common
+      # Role parameters apply while the role runs (high precedence).
+      my_var: "Hello from role parameters on roles:. Next: remove this my_var."
+  tasks:
+    - name: Value after roles (static merge winner unless a later task overrides)
+      ansible.builtin.debug:
+        msg: "{{ my_var }}"
+
+    - name: Block and task vars (apply only to this task)
+      vars:
+        my_var: "Hello from block vars. Next: remove block vars."
+      block:
+        - name: Task vars beat block vars on this task
+          ansible.builtin.debug:
+            msg: "{{ my_var }}"
+          vars:
+            my_var: "Hello from task vars. Next: remove task vars."
+
+    - name: Load variables from a file at runtime
+      ansible.builtin.include_vars:
+        file: included_vars.yml
+
+    - name: Value after include_vars
+      ansible.builtin.debug:
+        msg: "{{ my_var }}"
+
+    - name: set_fact stores my_var on the host for the rest of the run
+      ansible.builtin.set_fact:
+        my_var: "Hello from set_fact. Next: remove the set_fact task."
+
+    - name: Value after set_fact
+      ansible.builtin.debug:
+        msg: "{{ my_var }}"
+
+    - name: include_role parameters apply inside the included role
+      ansible.builtin.include_role:
+        name: simple
+      vars:
+        my_var: "Hello from include_role parameters. Next: remove these vars."
+----
+
+First run with an extra variable. Every task shows the `-e` message:
+
+[source,shell]
+----
+ansible-playbook playbook.yml -e 'my_var="Hello from your extra var (-e). Next: run again without -e."'
+ansible-playbook playbook.yml
+----
+
+Without `-e`, each task shows a different winner:
+
+[source,text]
+----
+TASK [common : Print my_var inside the common role]       "Hello from role parameters on roles:. ..."
+TASK [Value after roles (static merge winner ...)]        "Hello from role vars (roles/common/vars). ..."
+TASK [Task vars beat block vars on this task]             "Hello from task vars. ..."
+TASK [Value after include_vars]                           "Hello from include_vars (included_vars.yml). ..."
+TASK [Value after set_fact]                               "Hello from set_fact. ..."
+TASK [simple : Print my_var inside the simple role]       "Hello from include_role parameters. ..."
+----
+
+Now walk down the chain. Watch the task *Value after roles*. After each change run
+`ansible-playbook playbook.yml` again:
+
+[cols="1,3,3",options="header"]
+|===
+| Round | Remove `my_var` from | Value after roles now shows
+| 1 | roles/common/vars/main.yml | vars_files (varfile.yml)
+| 2 | varfile.yml | play vars
+| 3 | the `vars:` section of playbook.yml | playbook host_vars/serverA.yml
+| 4 | host_vars/serverA.yml | inventory host_vars/serverA
+| 5 | inventory/host_vars/serverA | playbook group_vars/web.yml
+| 6 | group_vars/web.yml | inventory group_vars/web
+| 7 | inventory/group_vars/web | role defaults (roles/common/defaults)
+|===
+
+Change only the `my_var` line (or delete only the task that sets it) so the rest of the project keeps
+working.
+
+.Check your work
+Compare your rounds with the precedence list in book 9.4. Which sources apply only to one task, and
+which stay on the host for the rest of the run?
+
+== Challenge
+
+. Change the play in `practice/playbook.yml` to `hosts: web`. Which message does serverB show in
+  round 4, and why?
+. Add `my_var` to the `[web]` group in a `[web:vars]` section of `inventory/hosts`. Where does it fit
+  in the order?
+. In `project/`, add `group_vars/all.yml` with `app_role: unknown` and a fifth host in no group.
+  What does that host print?
+
+== Clean up
+
+Nothing changed on the nodes. Your files stay in `~/lab12`.
+
+== What you practiced
+
+* `{{ }}` reads variables, list items, and dictionary keys; filters such as `upper`, `length`, and `default` change them.
+* Inventory variables live on host lines, in `[group:vars]`, and in `group_vars/` and `host_vars/`; host values beat group values.
+* `hostvars` reads another host's variables; magic variables describe the inventory and the run.
+* Play `vars`, `vars_files`, `vars_prompt`, and `-e` (key=value, JSON, `@file`) set values for a run.
+* Extra variables always win; role defaults are the easiest to override.

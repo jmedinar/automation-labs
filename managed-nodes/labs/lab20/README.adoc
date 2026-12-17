@@ -1,0 +1,631 @@
+= Lab 20: Filters and Tests
+:toc:
+:icons: font
+
+Filters transform a value (`{{ value | filter }}`) and tests answer a true or false question about a value (`value is test`). Both run on the control node while Ansible templates a task. In this lab you build a small playground of playbooks, predict each result before you run it, and finish with a quiz that checks your predictions with `ansible.builtin.assert`.
+
+*Book:* Chapter 16. Filters and Chapter 17. Tests (all sections) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 60 minutes
+
+== Goals
+
+* Supply default values and leave module options out with `omit`.
+* Transform strings, numbers, booleans, lists, and dictionaries.
+* Filter and convert data structures (`selectattr`, `map`, `to_json`, `from_yaml`).
+* Use tests on variables, strings, versions, paths, and registered results.
+* Know which filters and tests run on the control node and which data comes from a managed node.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab20 && cd ~/lab20
+ansible managed -m ansible.builtin.ping
+----
+
+Most playbooks in this lab target `localhost` with `connection: local`: filters do not need a managed node. Before every run, write down what you expect to see. Then compare.
+
+List the filters and tests your control node knows:
+
+[source,shell]
+----
+ansible-doc -t filter -l | wc -l
+ansible-doc -t filter ansible.builtin.default
+ansible-doc -t test -l | grep -E 'version|match|exists'
+----
+
+== Exercise 1: Default values and omit
+
+`default` supplies a value when a variable is undefined. An empty string is still _defined_, so `default` keeps it unless you pass `true` as the second argument.
+
+.defaults.yml
+[source,yaml]
+----
+---
+- name: Default values
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    empty_name: ""
+  tasks:
+    - name: A missing variable gets the default
+      ansible.builtin.debug:
+        msg: "Hello {{ user | default('student') }}"
+
+    - name: An empty string is defined, so default() keeps it
+      ansible.builtin.debug:
+        msg: "Name is '{{ empty_name | default('nobody') }}'"
+
+    - name: With true as second argument, empty counts as missing
+      ansible.builtin.debug:
+        msg: "Name is '{{ empty_name | default('nobody', true) }}'"
+----
+
+[source,shell]
+----
+ansible-playbook defaults.yml
+----
+
+[source,text]
+----
+"msg": "Hello student"
+"msg": "Name is ''"
+"msg": "Name is 'nobody'"
+----
+
+The special value `omit` removes a module option completely when the variable is missing. Here `mode` is only sent to the `file` module when you pass `file_mode`.
+
+.omit.yml
+[source,yaml]
+----
+---
+- name: Leave a module option out with omit
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: Create /tmp/lab20.txt
+      ansible.builtin.file:
+        path: /tmp/lab20.txt
+        state: touch
+        mode: "{{ file_mode | default(omit) }}"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Read the file mode
+      ansible.builtin.stat:
+        path: /tmp/lab20.txt
+      register: lab20_file
+
+    - name: Show the file mode
+      ansible.builtin.debug:
+        msg: "/tmp/lab20.txt has mode {{ lab20_file.stat.mode }}"
+----
+
+[source,shell]
+----
+ansible-playbook omit.yml
+ansible-playbook omit.yml -e file_mode=0600
+ansible-playbook omit.yml
+----
+
+[source,text]
+----
+"msg": "/tmp/lab20.txt has mode 0644"
+"msg": "/tmp/lab20.txt has mode 0600"
+"msg": "/tmp/lab20.txt has mode 0600"
+----
+
+.Question
+Why does the third run still show `0600` and report `changed=0`? (Hint: what did the module receive for `mode`?)
+
+== Exercise 2: Strings
+
+.strings.yml
+[source,yaml]
+----
+---
+- name: String filters
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    text: "   Hello, World!   "
+    path: /home/user/documents/report.pdf
+    animals: "Dog, Rat, Rabbit"
+    heroes: "superman, spiderman, batman"
+    mytitle: "the little piggy"
+  tasks:
+    - name: Trim, basename and dirname
+      ansible.builtin.debug:
+        msg:
+          - "[{{ text | trim }}]"
+          - "{{ path | basename }}"
+          - "{{ path | dirname }}"
+
+    - name: Regular expressions
+      ansible.builtin.debug:
+        msg:
+          - "{{ animals | regex_search('Rat') }}"
+          - "{{ animals | regex_search('Cat') | default('Elephant') }}"
+          - "{{ animals | regex_search('Cat') | default('Elephant', true) }}"
+          - "{{ heroes | regex_findall('s.*?n') }}"
+          - "{{ heroes | regex_replace('s.*?n', 'gone') }}"
+
+    - name: Formatting and replacing text
+      ansible.builtin.debug:
+        msg:
+          - "{{ mytitle | upper }}"
+          - "{{ mytitle | capitalize }}"
+          - "{{ mytitle | title }}"
+          - "{{ heroes | replace('man', 'woman') }}"
+          - "{{ ['a', 'b', 'c'] | join(', ') }}"
+
+    - name: Hashing and encoding
+      ansible.builtin.debug:
+        msg:
+          - "{{ 'redhat' | hash('sha256') }}"
+          - "{{ 'redhat' | b64encode }}"
+          - "{{ 'cmVkaGF0' | b64decode }}"
+----
+
+[source,shell]
+----
+ansible-playbook strings.yml
+----
+
+[source,text]
+----
+TASK [Regular expressions] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        "Rat",
+        null,
+        "Elephant",
+        [
+            "superman",
+            "spiderman"
+        ],
+        "gone, gone, batman"
+    ]
+}
+----
+
+NOTE: `regex_search` returns `null` (None) when nothing matches. `null` is a defined value, so a plain `default('Elephant')` is *not* applied: you get `null`, exactly as the book warns. Only `default('Elephant', true)` treats the empty result as missing.
+
+.Check your work
+* `'cmVkaGF0' | b64decode` prints `redhat`. Encoding is not encryption: anyone can decode it.
+* `hash('sha256')` always prints the same digest for the same input. Run it twice.
+* Try `{{ 'redhat' | password_hash('sha512') }}` in a new task. Run it twice: why is the result different every time? (A random salt.)
+
+== Exercise 3: Booleans, types, and math
+
+.numbers.yml
+[source,yaml]
+----
+---
+- name: Booleans, types and math
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    answer: "yes"
+    year: "2025"
+  tasks:
+    - name: Convert text to booleans
+      ansible.builtin.debug:
+        msg:
+          - "{{ answer | bool }}"
+          - "{{ 'off' | bool }}"
+          - "{{ 1 | bool }}"
+
+    - name: Convert types before math
+      ansible.builtin.debug:
+        msg:
+          - "{{ (year | int) + 5 }}"
+          - "{{ (year | float) + 5.0 }}"
+
+    - name: Math filters
+      ansible.builtin.debug:
+        msg:
+          - "{{ 8 | log(5) }}"
+          - "{{ 2 | pow(3) }}"
+          - "{{ 8 | root(3) }}"
+          - "{{ -5 | abs }}"
+          - "{{ 1.0270 | round(2) }}"
+----
+
+[source,shell]
+----
+ansible-playbook numbers.yml
+----
+
+[source,text]
+----
+"msg": [ true, false, true ]
+"msg": [ 2030, 2030.0 ]
+"msg": [ 1.2920296742201791, 8.0, 2.0, 5, 1.03 ]
+----
+
+NOTE: The book shows `'' | bool` and `None | bool`. ansible-core 2.20 still returns `false` for them but prints a deprecation warning: from 2.23 only real boolean words (`yes`, `no`, `true`, `off`, `1`, ...) are accepted. Test for empty values with `is falsy` (Exercise 6) instead.
+
+== Exercise 4: Lists and dictionaries
+
+.lists.yml
+[source,yaml]
+----
+---
+- name: Lists and dictionaries
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    numbers: [2, 4, 6, 8, 10, 12]
+    nested: [2, [4, [6, 8]], 10]
+    repeated: [1, 1, 2, 2, 2, 3, 4, 4]
+    numbers1: [2, 4, 6, 8, 10]
+    numbers2: [2, 4, 6, 16]
+    dict1: {A: 1, B: 2}
+    dict2: {B: 4, C: 5}
+    ports:
+      http: 80
+      https: 443
+  tasks:
+    - name: Summaries of a list
+      ansible.builtin.debug:
+        msg:
+          - "sum={{ numbers | sum }} min={{ numbers | min }} max={{ numbers | max }}"
+          - "length={{ numbers | length }} first={{ numbers | first }} last={{ numbers | last }}"
+
+    - name: Order, flatten and deduplicate
+      ansible.builtin.debug:
+        msg:
+          - "{{ numbers | sort | reverse }}"
+          - "{{ nested | flatten }}"
+          - "{{ repeated | unique }}"
+
+    - name: Set operations and product
+      ansible.builtin.debug:
+        msg:
+          - "intersect {{ numbers1 | intersect(numbers2) }}"
+          - "union {{ numbers1 | union(numbers2) }}"
+          - "difference {{ numbers1 | difference(numbers2) }}"
+          - "product {{ [1, 2] | product([3, 4]) | list }}"
+
+    - name: Reshape dictionaries
+      ansible.builtin.debug:
+        msg:
+          - "{{ dict1 | combine(dict2) }}"
+          - "{{ dict1 | dict2items }}"
+          - "{{ dict1 | dict2items | items2dict }}"
+
+    - name: Loop over a dictionary
+      ansible.builtin.debug:
+        msg: "{{ item.key }} listens on port {{ item.value }}"
+      loop: "{{ ports | dict2items }}"
+----
+
+[source,shell]
+----
+ansible-playbook lists.yml
+----
+
+[source,text]
+----
+"msg": [ "sum=42 min=2 max=12", "length=6 first=2 last=12" ]
+...
+"intersect [2, 4, 6]",
+"union [2, 4, 6, 8, 10, 16]",
+"difference [8, 10]",
+"product [[1, 3], [1, 4], [2, 3], [2, 4]]"
+...
+"msg": "http listens on port 80"
+"msg": "https listens on port 443"
+----
+
+.Check your work
+* In `dict1 | combine(dict2)`, which value of `B` wins, and why?
+* Add a task with `{{ numbers | random }}` and `{{ numbers | shuffle }}`. Run it three times.
+
+== Exercise 5: Data structures
+
+Type the data file, then the playbook that filters it.
+
+.vars.yml
+[source,yaml]
+----
+---
+users:
+  - name: Alice
+    active: true
+  - name: Bob
+    active: false
+  - name: Charlie
+    active: true
+  - name: Rosa
+    active: false
+----
+
+.data.yml
+[source,yaml]
+----
+---
+- name: Manipulate data structures
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Keep or drop items by attribute
+      ansible.builtin.debug:
+        msg:
+          - "{{ users | selectattr('active', 'equalto', true) | map(attribute='name') | list }}"
+          - "{{ users | rejectattr('active', 'equalto', true) | map(attribute='name') | list }}"
+
+    - name: Convert data to text
+      ansible.builtin.debug:
+        msg:
+          - "{{ users | map(attribute='name') | list | to_json }}"
+          - "{{ users | first | to_nice_yaml }}"
+
+    - name: Parse text back into data
+      ansible.builtin.debug:
+        msg: "{{ (lookup('ansible.builtin.file', 'vars.yml') | from_yaml).users | length }} users in vars.yml"
+----
+
+[source,shell]
+----
+ansible-playbook data.yml
+----
+
+[source,text]
+----
+"msg": [ [ "Alice", "Charlie" ], [ "Bob", "Rosa" ] ]
+"msg": [ "[\"Alice\", \"Bob\", \"Charlie\", \"Rosa\"]", "active: true\nname: Alice\n" ]
+"msg": "4 users in vars.yml"
+----
+
+`to_json` and `to_nice_yaml` turn data into _text_; `from_yaml` and `from_json` turn text back into data. `map` returns a generator: add `| list` when the next step needs a real list.
+
+== Exercise 6: Tests
+
+A test uses `is`, not a pipe. Negate it with `is not`.
+
+.tests.yml
+[source,yaml]
+----
+---
+- name: Jinja tests
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    app_name: httpd
+    count: 4
+    empty: ""
+    nothing: null
+    packages: [httpd, postgresql]
+    distro_version: "41"
+  tasks:
+    - name: Defined, none and types
+      ansible.builtin.debug:
+        msg:
+          - "app_name is defined: {{ app_name is defined }}"
+          - "missing is undefined: {{ missing is undefined }}"
+          - "nothing is none: {{ nothing is none }}"
+          - "count is number: {{ count is number }}"
+          - "empty is string: {{ empty is string }}"
+          - "packages is iterable: {{ packages is iterable }}"
+
+    - name: Numbers and truthiness
+      ansible.builtin.debug:
+        msg:
+          - "count is even: {{ count is even }}"
+          - "count is odd: {{ count is odd }}"
+          - "count is equalto 4: {{ count is equalto 4 }}"
+          - "empty is falsy: {{ empty is falsy }}"
+          - "packages is truthy: {{ packages is truthy }}"
+
+    - name: Strings, membership and versions
+      ansible.builtin.debug:
+        msg:
+          - "match ^http: {{ app_name is match('^http') }}"
+          - "match tpd: {{ app_name is match('tpd') }}"
+          - "search tpd: {{ app_name is search('tpd') }}"
+          - "httpd in packages: {{ 'httpd' is in packages }}"
+          - "41 >= 40: {{ distro_version is version('40', '>=') }}"
+----
+
+[source,shell]
+----
+ansible-playbook tests.yml
+----
+
+[source,text]
+----
+"count is odd: False",
+...
+"match ^http: True",
+"match tpd: False",
+"search tpd: True",
+----
+
+.Question
+`match` and `search` both use regular expressions. Why is `match('tpd')` false?
+
+== Exercise 7: Paths and registered results
+
+Path tests (`exists`, `file`, `directory`) look at the *control node*, even when the play targets a managed node. To check a path on a managed node, use `ansible.builtin.stat` and test the registered result.
+
+.paths.yml
+[source,yaml]
+----
+---
+- name: Path tests run on the control node
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: Test paths with Jinja (control node)
+      ansible.builtin.debug:
+        msg:
+          - "/tmp/lab20.txt exists here: {{ '/tmp/lab20.txt' is exists }}"
+          - "/etc is a directory: {{ '/etc' is directory }}"
+
+    - name: Check the same path on the managed node
+      ansible.builtin.stat:
+        path: /tmp/lab20.txt
+      register: lab20_stat
+
+    - name: Show what the managed node has
+      ansible.builtin.debug:
+        msg: "/tmp/lab20.txt exists on {{ inventory_hostname }}: {{ lab20_stat.stat.exists }}"
+----
+
+[source,shell]
+----
+ansible-playbook omit.yml
+ansible-playbook paths.yml
+----
+
+[source,text]
+----
+"/tmp/lab20.txt exists here: False",
+"/etc is a directory: True"
+"msg": "/tmp/lab20.txt exists on node1: True"
+----
+
+Registered results have their own tests: `success`, `failed`, `changed`, and `skipped`.
+
+.results.yml
+[source,yaml]
+----
+---
+- name: Tests on registered results
+  hosts: node1
+  gather_facts: false
+  tasks:
+    - name: A command that works
+      ansible.builtin.command: /bin/true
+      register: good
+      changed_when: false
+
+    - name: A command that fails
+      ansible.builtin.command: /bin/false
+      register: bad
+      changed_when: false
+      ignore_errors: true
+
+    - name: A task that is skipped
+      ansible.builtin.command: /bin/true
+      register: skipped_task
+      changed_when: false
+      when: false
+
+    - name: Show the status tests
+      ansible.builtin.debug:
+        msg:
+          - "good: success={{ good is success }} changed={{ good is changed }}"
+          - "bad: failed={{ bad is failed }}"
+          - "skipped_task: skipped={{ skipped_task is skipped }}"
+
+    - name: Runs only when the earlier command failed
+      ansible.builtin.debug:
+        msg: The /bin/false task failed, as expected
+      when: bad is failed
+----
+
+[source,shell]
+----
+ansible-playbook results.yml
+----
+
+[source,text]
+----
+fatal: [node1]: FAILED! => {"changed": false, "cmd": ["/bin/false"], ... "rc": 1 ...}
+...ignoring
+...
+"good: success=True changed=False",
+"bad: failed=True",
+"skipped_task: skipped=True"
+...
+"msg": "The /bin/false task failed, as expected"
+----
+
+== Exercise 8: The quiz
+
+Read every line under `that:` and decide whether it is true *before* you run the playbook. Each line must be true for the assert to pass.
+
+.quiz.yml
+[source,yaml]
+----
+---
+- name: Filters and tests quiz
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    servers: [web1, db1, web2, web1]
+    sizes: {small: 1, medium: 2}
+    version: "2.20.1"
+    note: "  ansible rocks  "
+  tasks:
+    - name: Check my predictions
+      ansible.builtin.assert:
+        that:
+          - servers | unique | length == 3
+          - servers | select('match', '^web') | unique | list == ['web1', 'web2']
+          - "sizes | combine({'large': 3}) | length == 3"
+          - (sizes | dict2items | map(attribute='key') | list) == ['small', 'medium']
+          - note | trim | title == 'Ansible Rocks'
+          - version is version('2.16', '>=')
+          - missing_var | default('none') == 'none'
+          - 17 is odd
+          - "'db1' is in servers"
+        success_msg: All predictions are correct
+        fail_msg: At least one prediction is wrong; read the failed line above
+----
+
+[source,shell]
+----
+ansible-playbook quiz.yml
+ansible-lint *.yml
+----
+
+[source,text]
+----
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All predictions are correct"
+}
+----
+
+TIP: Line 3 of the list is quoted. Without the quotes YAML reads `{'large': 3}` as the start of a dictionary and the assert fails with _Conditional expressions must be strings_. Quote any condition that contains `{`, `:` followed by a space, or starts with a quote.
+
+Now break it on purpose: change `== 3` to `== 4` in the first line and run again. Read which condition failed.
+
+== Challenge
+
+. Add three asserts of your own to `quiz.yml`: one with `regex_replace`, one with `difference`, one with `version('…', '<')`.
+. Using `vars.yml`, print a single comma-separated string with the names of the *inactive* users in upper case.
+. Write a play against `managed` that prints `ansible_facts['hostname'] | upper` and the total memory in GB (`memtotal_mb`, divided and rounded to one decimal).
+. Use `ansible.builtin.stat` and `when: ... is not ...` to create `/tmp/lab20.txt` on a node only if it does not exist yet.
+
+== Clean up
+
+[source,shell]
+----
+ansible managed -m ansible.builtin.file -a 'path=/tmp/lab20.txt state=absent'
+----
+
+== What you practiced
+
+* `default`, `default(value, true)`, and `omit`.
+* String, number, boolean, list, dictionary, hashing, and encoding filters.
+* `selectattr`, `rejectattr`, `map`, `to_json`, `to_nice_yaml`, `from_yaml`.
+* Tests for definitions, types, truthiness, regular expressions, membership, and versions.
+* Control node path tests versus `stat` on a managed node, and tests on registered results.
+* Verifying expectations with `ansible.builtin.assert`.

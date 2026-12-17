@@ -1,0 +1,441 @@
+= Lab 15: Handlers and Error Handling
+:toc:
+:icons: font
+
+Handlers run only when a task reports `changed`, so a service restarts only when its configuration really changed. In this lab you notify handlers in several ways, decide what counts as a failure or a change, and recover from failures with blocks.
+
+*Book:* Chapter 11. Handlers and error handling (11.1 to 11.3) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 45 minutes
+
+== Goals
+
+* Restart a service only when its configuration changes.
+* Notify several handlers, notify a topic with `listen`, and flush handlers early.
+* See what happens to notified handlers when a later task fails, and fix it with `--force-handlers`.
+* Control failures with `ignore_errors` and `failed_when`, and the changed status with `changed_when`.
+* Recover from a failure with `block`, `rescue`, and `always`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab15 && cd ~/lab15
+ansible managed -m ansible.builtin.ping
+----
+
+Every node answers `pong`. Run all the commands of this lab from `~/lab15`.
+
+NOTE: The book restarts `httpd` with a full `httpd.conf`. Here you write a small drop-in file, `/etc/httpd/conf.d/lab.conf`, with the `content:` option of the `copy` module, so there is nothing to download.
+
+== Exercise 1: A handler that restarts httpd
+
+The task that writes the configuration notifies `Restart httpd`. The handler runs once, at the end of the tasks section, and only on hosts where the file changed.
+
+.handlers.yml
+[source,yaml]
+----
+---
+- name: Configure httpd and restart on change
+  hosts: managed
+  become: true
+  tasks:
+    - name: Install httpd
+      ansible.builtin.dnf:
+        name: httpd
+        state: present
+
+    - name: Start httpd
+      ansible.builtin.service:
+        name: httpd
+        state: started
+        enabled: true
+
+    - name: Deploy the lab httpd configuration
+      ansible.builtin.copy:
+        dest: /etc/httpd/conf.d/lab.conf
+        content: |
+          # Managed by Ansible (lab15)
+          ServerName {{ inventory_hostname }}
+          ServerTokens Prod
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart httpd
+
+  handlers:
+    - name: Restart httpd
+      ansible.builtin.service:
+        name: httpd
+        state: restarted
+----
+
+Run it twice:
+
+[source,shell]
+----
+ansible-playbook handlers.yml
+ansible-playbook handlers.yml
+----
+
+[source,text]
+----
+RUNNING HANDLER [Restart httpd] ************************************************
+changed: [node1]
+...
+node1   : ok=5    changed=4    unreachable=0    failed=0 ...     <- first run
+
+node1   : ok=4    changed=0    unreachable=0    failed=0 ...     <- second run, no handler
+----
+
+.Check your work
+* Edit `ServerTokens Prod` to `ServerTokens Minimal` in the playbook and run it again. Does the handler run?
+* Why is `ok=4` on the second run when the play has 4 tasks plus fact gathering?
+
+== Exercise 2: Several handlers and listen topics
+
+`notify` accepts a list, but handlers run in the order they are *defined* under `handlers:`, not in the order you notify them. With `listen`, a task notifies a topic and every handler listening on it runs.
+
+.multiple.yml
+[source,yaml]
+----
+---
+- name: Notify several handlers
+  hosts: node1
+  become: true
+  tasks:
+    - name: Write the application settings
+      ansible.builtin.copy:
+        dest: /etc/lab-app.conf
+        content: "color=blue\n"
+        mode: "0644"
+      notify:
+        - Say second
+        - Say first
+
+    - name: Write the web settings
+      ansible.builtin.copy:
+        dest: /etc/lab-web.conf
+        content: "port=80\n"
+        mode: "0644"
+      notify: web settings changed
+
+  handlers:
+    - name: Say first
+      ansible.builtin.debug:
+        msg: "I am defined first"
+
+    - name: Say second
+      ansible.builtin.debug:
+        msg: "I am defined second"
+
+    - name: Reload httpd
+      ansible.builtin.service:
+        name: httpd
+        state: reloaded
+      listen: web settings changed
+
+    - name: Log the web change
+      ansible.builtin.debug:
+        msg: "The web settings changed on {{ inventory_hostname }}"
+      listen: web settings changed
+----
+
+[source,shell]
+----
+ansible-playbook multiple.yml
+----
+
+[source,text]
+----
+RUNNING HANDLER [Say first] ****************************************************
+    "msg": "I am defined first"
+RUNNING HANDLER [Say second] ***************************************************
+    "msg": "I am defined second"
+RUNNING HANDLER [Reload httpd] *************************************************
+RUNNING HANDLER [Log the web change] *******************************************
+    "msg": "The web settings changed on node1"
+----
+
+Question: the task notified `Say second` first. Why did `Say first` run first?
+
+== Exercise 3: Flush handlers early
+
+A later task sometimes needs the handler result now, not at the end of the play. `meta: flush_handlers` runs every pending handler at that point.
+
+.flush.yml
+[source,yaml]
+----
+---
+- name: Flush handlers before a later task
+  hosts: node1
+  become: true
+  tasks:
+    - name: Change the lab httpd configuration
+      ansible.builtin.lineinfile:
+        path: /etc/httpd/conf.d/lab.conf
+        line: "KeepAlive On"
+      notify: Restart httpd
+
+    - name: Run notified handlers now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the service after the restart
+      ansible.builtin.command: systemctl is-active httpd
+      register: httpd_state
+      changed_when: false
+
+    - name: Show the service state
+      ansible.builtin.debug:
+        var: httpd_state.stdout
+
+  handlers:
+    - name: Restart httpd
+      ansible.builtin.service:
+        name: httpd
+        state: restarted
+----
+
+[source,shell]
+----
+ansible-playbook flush.yml
+----
+
+[source,text]
+----
+TASK [Change the lab httpd configuration] **************************************
+TASK [Run notified handlers now] ***********************************************
+RUNNING HANDLER [Restart httpd] ************************************************
+TASK [Check the service after the restart] *************************************
+TASK [Show the service state] **************************************************
+    "httpd_state.stdout": "active"
+----
+
+== Exercise 4: Handlers and task failure
+
+When a later task fails, Ansible skips the notified handlers on that host. The configuration file is new, but the service still runs the old one.
+
+.force.yml
+[source,yaml]
+----
+---
+- name: Handlers and a failing task
+  hosts: node1
+  become: true
+  tasks:
+    - name: Set the httpd timeout
+      ansible.builtin.lineinfile:
+        path: /etc/httpd/conf.d/lab.conf
+        regexp: '^Timeout'
+        line: "Timeout {{ http_timeout | default(60) }}"
+      notify: Restart httpd
+
+    - name: This task fails
+      ansible.builtin.command: /bin/false
+
+  handlers:
+    - name: Restart httpd
+      ansible.builtin.service:
+        name: httpd
+        state: restarted
+----
+
+[source,shell]
+----
+ansible-playbook force.yml          # changed=1, no RUNNING HANDLER line
+ansible-playbook force.yml          # changed=0: the restart is now lost
+ansible-playbook force.yml -e http_timeout=90 --force-handlers
+----
+
+[source,text]
+----
+node1   : ok=2    changed=1    unreachable=0    failed=1 ...
+node1   : ok=2    changed=0    unreachable=0    failed=1 ...
+RUNNING HANDLER [Restart httpd] ************************************************
+node1   : ok=3    changed=2    unreachable=0    failed=1 ...
+----
+
+The second run shows the danger: the file no longer changes, so nothing notifies the handler again. Make the fix permanent: add `force_handlers: true` to the play (next to `become`), change `http_timeout` again, and run without `--force-handlers`.
+
+== Exercise 5: Ignore failures, define failure, define change
+
+* `ignore_errors: true` keeps the host in the play after a failure.
+* `failed_when` decides when a task fails. `grep` returns 1 when it finds nothing, which is not an error for us; 2 is.
+* `changed_when` decides when a task reports `changed`. Read-only commands use `changed_when: false`.
+
+.errors.yml
+[source,yaml]
+----
+---
+- name: Control errors and changed status
+  hosts: node1
+  become: true
+  tasks:
+    - name: Try a package that does not exist
+      ansible.builtin.dnf:
+        name: optional-tool
+        state: present
+      ignore_errors: true
+
+    - name: Look for ServerTokens in the lab config
+      ansible.builtin.command: grep -c ServerTokens /etc/httpd/conf.d/lab.conf
+      register: tokens
+      changed_when: false
+      failed_when: tokens.rc > 1
+
+    - name: Fail when the config says ServerTokens Full
+      ansible.builtin.command: cat /etc/httpd/conf.d/lab.conf
+      register: lab_conf
+      changed_when: false
+      failed_when: "'ServerTokens Full' in lab_conf.stdout"
+
+    - name: Create a marker file only once
+      ansible.builtin.command: touch /tmp/lab15.marker
+      args:
+        creates: /tmp/lab15.marker
+
+    - name: Report a change only when the output says so
+      ansible.builtin.shell: |
+        if [ ! -f /tmp/lab15.flag ]; then touch /tmp/lab15.flag; echo CREATED; else echo EXISTS; fi
+      register: flag
+      changed_when: "'CREATED' in flag.stdout"
+
+    - name: Show what we learned
+      ansible.builtin.debug:
+        msg: "ServerTokens appears {{ tokens.stdout }} time(s)"
+----
+
+[source,shell]
+----
+ansible-playbook errors.yml
+ansible-playbook errors.yml
+----
+
+[source,text]
+----
+fatal: [node1]: FAILED! => {... "msg": "Failed to install some of the specified packages" ...}
+...ignoring
+...
+node1   : ok=7    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1
+node1   : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1
+----
+
+.Check your work
+* Change `ServerTokens Prod` to `ServerTokens Full` on node1 (`nodectl ssh node1`, then `sudo vi /etc/httpd/conf.d/lab.conf`) and run the playbook. Which task fails, and why?
+* Remove `changed_when` from the `shell` task. What does the second run report?
+
+== Exercise 6: block, rescue, and always
+
+`rescue` runs when a task in the `block` fails, and `always` runs in every case. The magic variable `ansible_failed_task` names the task that failed. A `when` on a block applies to every task inside it.
+
+.blocks.yml
+[source,yaml]
+----
+---
+- name: Blocks for grouping and recovery
+  hosts: node1
+  become: true
+  tasks:
+    - name: Upgrade the application
+      block:
+        - name: Write the new version file
+          ansible.builtin.copy:
+            dest: /opt/app-version
+            content: "2.0\n"
+            mode: "0644"
+
+        - name: Run the upgrade (it fails)
+          ansible.builtin.command: /bin/false
+
+        - name: Never reached
+          ansible.builtin.debug:
+            msg: "The upgrade worked"
+      rescue:
+        - name: Roll back to the old version
+          ansible.builtin.copy:
+            dest: /opt/app-version
+            content: "1.0\n"
+            mode: "0644"
+
+        - name: Explain what failed
+          ansible.builtin.debug:
+            msg: "Task '{{ ansible_failed_task.name }}' failed, rolled back"
+      always:
+        - name: Record that the upgrade was attempted
+          ansible.builtin.lineinfile:
+            path: /var/log/app-upgrade.log
+            line: "upgrade attempted"
+            create: true
+            mode: "0644"
+
+    - name: Red Hat family only
+      when: ansible_facts['os_family'] == "RedHat"
+      block:
+        - name: Show the distribution
+          ansible.builtin.debug:
+            msg: "{{ ansible_facts['distribution'] }} uses dnf"
+
+    - name: Read the version file
+      ansible.builtin.command: cat /opt/app-version
+      register: version
+      changed_when: false
+
+    - name: Assert the rollback worked
+      ansible.builtin.assert:
+        that:
+          - version.stdout == "1.0"
+        success_msg: "Version is 1.0"
+        fail_msg: "Unexpected version {{ version.stdout }}"
+
+    - name: Fail on purpose when asked
+      ansible.builtin.fail:
+        msg: "Stopped because stop_here was set"
+      when: stop_here | default(false) | bool
+----
+
+[source,shell]
+----
+ansible-playbook blocks.yml
+ansible-playbook blocks.yml -e stop_here=true
+----
+
+[source,text]
+----
+TASK [Run the upgrade (it fails)] **********************************************
+fatal: [node1]: FAILED! => {... "rc": 1 ...}
+TASK [Roll back to the old version] ********************************************
+TASK [Explain what failed] *****************************************************
+    "msg": "Task 'Run the upgrade (it fails)' failed, rolled back"
+TASK [Record that the upgrade was attempted] ***********************************
+...
+    "msg": "Version is 1.0"
+node1   : ok=8    changed=3    unreachable=0    failed=0    skipped=1    rescued=1    ignored=0
+
+fatal: [node1]: FAILED! => {"changed": false, "msg": "Stopped because stop_here was set"}
+----
+
+Question: the recap shows `failed=0` even though `/bin/false` failed. Which counter records it instead?
+
+== Challenge
+
+. In `handlers.yml`, add a second configuration task for `/etc/httpd/conf.d/status.conf` that notifies the same handler. Change both files in one run and count how many times httpd restarts.
+. Move the handlers of `handlers.yml` into `restart-handlers.yml` and load them with `ansible.builtin.import_tasks` under `handlers:`.
+. Add `any_errors_fatal: true` to `force.yml`, target `managed`, and observe what happens to the other nodes when node1 fails.
+. Write a block that installs a package from a variable and, in `rescue`, prints a friendly message when the package does not exist.
+
+== Clean up
+
+[source,shell]
+----
+nodectl reset
+----
+
+== What you practiced
+
+* Handlers that run only on change, once per play section.
+* Handler order, `listen` topics, and `meta: flush_handlers`.
+* Lost restarts after a failure, and `force_handlers` / `--force-handlers`.
+* `ignore_errors`, `failed_when`, `changed_when`, `creates`, `assert`, and `fail`.
+* `block`, `rescue`, `always`, and `when` on a block.

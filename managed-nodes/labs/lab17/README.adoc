@@ -1,0 +1,319 @@
+= Lab 17: Secrets with Ansible Vault
+:toc:
+:icons: font
+
+Passwords and tokens must not sit in plain YAML in a Git repository. Ansible Vault encrypts whole files or single values with a password you control, and decrypts them only while a playbook runs. In this lab you create, read, change, and use vaulted content, and create a real user on the nodes from a vaulted password.
+
+*Book:* Chapter 13. Secrets (13.1 to 13.3) and Chapter 16.13 (password_hash) +
+*Environment:* general (node1-node4, Fedora) +
+*Time:* about 40 minutes
+
+== Goals
+
+* Create, view, edit, encrypt, decrypt, and rekey vaulted files.
+* Provide the vault password interactively, from a file, and from an environment variable.
+* Use a vaulted variables file to create a user with a hashed password.
+* Encrypt a single value with `encrypt_string` and vault `group_vars` with the `vault_` naming convention.
+* Keep secrets out of the output with `no_log` and out of Git with `.gitignore`.
+
+== Before you start
+
+[source,shell]
+----
+nodectl start general
+nodectl status
+mkdir -p ~/lab17/vars && cd ~/lab17
+ansible managed -m ansible.builtin.ping
+----
+
+The `password_hash` filter needs the Python `passlib` library on the control node. The lab setup installs it; the command below only confirms it is there (it installs it on an older control node):
+
+[source,shell]
+----
+sudo dnf install -y python3-passlib
+----
+
+IMPORTANT: This lab uses the vault password `ansible`, the same as the book, so your files match the examples. For real work choose a strong password and never share it.
+
+== Exercise 1: Create and read an encrypted file
+
+`ansible-vault create` asks for a password twice, opens your editor (vi by default), and writes ciphertext when you save.
+
+[source,shell]
+----
+ansible-vault create vars/secret.yml
+----
+
+Type these two lines in the editor, then save and quit (`:wq` in vi):
+
+[source,yaml]
+----
+lab_user: vaultuser
+lab_password: "ChangeMeNow!"
+----
+
+Look at the file, then read and edit it through Vault:
+
+[source,shell]
+----
+cat vars/secret.yml
+ansible-vault view vars/secret.yml
+ansible-vault edit vars/secret.yml      # change nothing, just save and quit
+----
+
+[source,text]
+----
+$ANSIBLE_VAULT;1.1;AES256
+61326339623736616538373435376564643636626631666365393937636130653631646165393337
+...
+----
+
+.Check your work
+* What does the first line of the encrypted file tell you?
+* `ansible-vault edit` writes a new ciphertext even when you change nothing. Compare `cat vars/secret.yml` before and after.
+
+== Exercise 2: A password file
+
+Typing the password every time does not work for automation. Put it in a file that only you can read:
+
+[source,shell]
+----
+echo 'ansible' > vault-pass
+chmod 600 vault-pass
+ansible-vault view --vault-password-file=vault-pass vars/secret.yml
+----
+
+Create a second file without a prompt, then encrypt and decrypt existing files:
+
+[source,shell]
+----
+ansible-vault create --vault-password-file=vault-pass vars/secret2.yml
+----
+
+Type `api_token: s3cr3t-token`, save, and continue:
+
+[source,shell]
+----
+ansible-vault decrypt --vault-password-file=vault-pass vars/secret2.yml --output=secret-plain.yml
+cat secret-plain.yml                    # plaintext copy
+head -1 vars/secret2.yml                # the original is still encrypted
+ansible-vault encrypt --vault-password-file=vault-pass secret-plain.yml
+head -1 secret-plain.yml
+----
+
+== Exercise 3: Use the vaulted file in a playbook
+
+The playbook loads `vars/secret.yml` like any variables file and creates the user on every node. The user module needs a password *hash*, not the plaintext, so `password_hash` hashes it on the control node. A fixed salt makes the hash the same on every run, so the second run reports `ok`. `no_log: true` keeps the value out of the output.
+
+.create-user.yml
+[source,yaml]
+----
+---
+- name: Create a user with a vaulted password
+  hosts: managed
+  become: true
+  vars_files:
+    - vars/secret.yml
+  tasks:
+    - name: Create {{ lab_user }}
+      ansible.builtin.user:
+        name: "{{ lab_user }}"
+        password: "{{ lab_password | password_hash('sha512', 'labsalt') }}"
+        state: present
+      no_log: true
+----
+
+Run it without a password first, then the three ways of giving one:
+
+[source,shell]
+----
+ansible-playbook create-user.yml                                   # fails
+ansible-playbook create-user.yml --ask-vault-pass                  # prompt
+ansible-playbook create-user.yml --vault-password-file=vault-pass  # file
+export ANSIBLE_VAULT_PASSWORD_FILE=~/lab17/vault-pass              # whole shell session
+ansible-playbook create-user.yml
+unset ANSIBLE_VAULT_PASSWORD_FILE
+----
+
+[source,text]
+----
+[ERROR]: Invalid vars_files file '.../vars/secret.yml': Attempting to decrypt but no vault secrets found.
+...
+changed: [node1]
+...
+node1   : ok=2    changed=1    unreachable=0    failed=0 ...
+node1   : ok=2    changed=0    unreachable=0    failed=0 ...      <- later runs
+----
+
+Check that the account exists with a SHA-512 hash, then log in with the password:
+
+[source,shell]
+----
+ansible node1 -b -a 'getent shadow vaultuser'
+ssh -o PubkeyAuthentication=no vaultuser@node1 whoami     # password: ChangeMeNow!
+----
+
+[source,text]
+----
+node1 | CHANGED | rc=0 >>
+vaultuser:$6$rounds=656000$labsalt$...
+vaultuser
+----
+
+== Exercise 4: Change the vault password
+
+Rotate the password with `rekey` when someone leaves the team or a password may have leaked.
+
+[source,shell]
+----
+echo 'newpass' > new-pass
+chmod 600 new-pass
+ansible-vault rekey --vault-password-file=vault-pass --new-vault-password-file=new-pass vars/secret2.yml
+ansible-vault view --vault-password-file=new-pass vars/secret2.yml
+ansible-vault view --vault-password-file=vault-pass vars/secret2.yml     # fails now
+----
+
+[source,text]
+----
+Rekey successful
+api_token: s3cr3t-token
+[ERROR]: Decryption failed (no vault secrets were found that could decrypt). for vars/secret2.yml
+----
+
+== Exercise 5: Single values and vaulted group_vars
+
+`encrypt_string` encrypts one value you can paste into any YAML file:
+
+[source,shell]
+----
+ansible-vault encrypt_string --vault-password-file=vault-pass 'Pa55w0rd!' --name db_password
+----
+
+[source,text]
+----
+db_password: !vault |
+          $ANSIBLE_VAULT;1.1;AES256
+          61333737666434313563663533303565383131326336323932393461323766353763613565356463
+          ...
+----
+
+The book recommends whole vaulted files over scattered strings. A common layout splits a group's variables into a readable `vars.yml` and an encrypted `vault.yml`. Every secret in `vault.yml` starts with `vault_`, so `grep` on the readable file still tells you where each value comes from.
+
+[source,shell]
+----
+mkdir -p group_vars/managed
+----
+
+.group_vars/managed/vars.yml
+[source,yaml]
+----
+---
+app_user: appadmin
+app_password: "{{ vault_app_password }}"
+----
+
+.group_vars/managed/vault.yml
+[source,yaml]
+----
+---
+vault_app_password: "S3cure!"
+----
+
+[source,shell]
+----
+ansible-vault encrypt --vault-password-file=vault-pass group_vars/managed/vault.yml
+----
+
+Now a playbook that uses the group variables and the encrypted string. Paste your own `encrypt_string` output for `db_password`, indented under `vars:`.
+
+.show-secrets.yml
+[source,yaml]
+----
+---
+- name: Use vaulted group variables
+  hosts: managed
+  gather_facts: false
+  vars:
+    db_password: !vault |
+      $ANSIBLE_VAULT;1.1;AES256
+      PASTE-THE-LINES-OF-YOUR-OWN-OUTPUT-HERE
+  tasks:
+    - name: Show that the values are available (never do this with real secrets)
+      ansible.builtin.debug:
+        msg: "{{ app_user }} has a {{ app_password | length }}-character password, db_password has {{ db_password | length }}"
+
+    - name: Print a secret with no_log
+      ansible.builtin.debug:
+        msg: "The password is {{ app_password }}"
+      no_log: true
+----
+
+[source,shell]
+----
+ansible-playbook show-secrets.yml --vault-password-file=vault-pass
+ansible-playbook show-secrets.yml --vault-password-file=vault-pass -v --limit node1
+----
+
+[source,text]
+----
+    "msg": "appadmin has a 7-character password, db_password has 9"
+...
+TASK [Print a secret with no_log] **********************************************
+ok: [node1] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+----
+
+== Exercise 6: Vault IDs and Git hygiene
+
+A vault ID labels a password, so a project can use one password for development and another for production. `dev@prompt` asks for the `dev` password; `dev@vault-pass` reads it from a file.
+
+[source,shell]
+----
+ansible-vault encrypt_string --vault-id dev@prompt 'devonly' --name dev_secret
+----
+
+[source,text]
+----
+New vault password (dev):
+Confirm new vault password (dev):
+dev_secret: !vault |
+          $ANSIBLE_VAULT;1.2;AES256;dev
+          ...
+----
+
+The header now carries the label `dev`. Run playbooks with one `--vault-id` per password, for example `--vault-id dev@prompt --vault-id prod@prompt`.
+
+Never commit the password files. If this directory becomes a Git repository, ignore them:
+
+.gitignore
+[source,text]
+----
+vault-pass
+new-pass
+secret-plain.yml
+----
+
+Question: which of your files are safe to commit, and which are not?
+
+== Challenge
+
+. Add `ansible_become_password` for the `managed` group to `group_vars/managed/vault.yml` (the nodes do not need it, but practice the pattern) and confirm with `ansible-inventory --graph --vars --vault-password-file=vault-pass` that the value is loaded.
+. Write a playbook that uses `vars_prompt` with `private: true` to ask for a password and creates a second user with it.
+. Rekey `vars/secret.yml` and `group_vars/managed/vault.yml` to a new password in a single command.
+. Remove the fixed salt from `create-user.yml`, run it twice, and explain why it now always reports `changed`.
+
+== Clean up
+
+[source,shell]
+----
+nodectl reset
+----
+
+Keep `~/lab17` if you want, but delete the password files when you no longer need them.
+
+== What you practiced
+
+* `ansible-vault create`, `view`, `edit`, `encrypt`, `decrypt --output`, and `rekey`.
+* `--ask-vault-pass`, `--vault-password-file`, `ANSIBLE_VAULT_PASSWORD_FILE`, and `--vault-id`.
+* A vaulted `vars_files` entry and `password_hash` to create a real account.
+* `encrypt_string`, vaulted `group_vars`, and the `vault_` prefix convention.
+* `no_log: true` and keeping password files out of Git.
