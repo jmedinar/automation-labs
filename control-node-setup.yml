@@ -427,8 +427,6 @@
           changed_when: true
 
         - name: Create the labs directory
-          become: true
-          become_user: "{{ lab_user }}"
           ansible.builtin.file:
             path: "{{ lab_workspace }}/labs"
             state: directory
@@ -437,8 +435,6 @@
             mode: "0700"
 
         - name: Copy lab README files to the student's home directory
-          become: true
-          become_user: "{{ lab_user }}"
           ansible.builtin.copy:
             src: "{{ item }}"
             dest: "{{ lab_workspace }}/labs/{{ item | dirname | basename }}.adoc"
