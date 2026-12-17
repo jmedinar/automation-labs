@@ -428,7 +428,7 @@
 
         - name: Create the labs directory
           ansible.builtin.file:
-            path: "{{ lab_workspace }}/labs"
+            path: "{{ lab_home }}/labs"
             state: directory
             owner: "{{ lab_user }}"
             group: "{{ lab_user }}"
@@ -437,7 +437,7 @@
         - name: Copy lab README files to the student's home directory
           ansible.builtin.copy:
             src: "{{ item }}"
-            dest: "{{ lab_workspace }}/labs/{{ item | dirname | basename }}.adoc"
+            dest: "{{ lab_home }}/labs/{{ item | dirname | basename }}.adoc"
             remote_src: true
             force: true
             owner: "{{ lab_user }}"

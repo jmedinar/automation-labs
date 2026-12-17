@@ -8,7 +8,6 @@ set -o pipefail
 LAB_REPO="${LAB_REPO:-jmedinar/automation-labs}"
 LAB_REF="${LAB_REF:-main}"
 PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/${LAB_REPO}/refs/heads/${LAB_REF}/control-node-setup.yml}"
-export ANSIBLE_INTERPRETER_PYTHON=auto_silent
 
 # --- End Configuration ---
 
@@ -44,7 +43,7 @@ fi
 
 # Every collection the playbook uses must exist before it loads.
 ansible-galaxy collection install -U ansible.posix community.general community.crypto >/dev/null
-if ! ANSIBLE_INTERPRETER_PYTHON=auto_silent ansible-playbook -i 'localhost,' -e "lab_repo=${LAB_REPO}" -e "lab_ref=${LAB_REF}" "${PLAYBOOK}"; then
+if ! ansible-playbook -i 'localhost,' -e "lab_repo=${LAB_REPO}" -e "lab_ref=${LAB_REF}" "${PLAYBOOK}"; then
     echo "Error: the setup playbook failed; fix the error above and run this script again." >&2
     exit 4
 fi
