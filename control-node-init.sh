@@ -8,6 +8,8 @@ set -o pipefail
 LAB_REPO="${LAB_REPO:-jmedinar/automation-labs}"
 LAB_REF="${LAB_REF:-main}"
 PLAYBOOK_URL="${PLAYBOOK_URL:-https://raw.githubusercontent.com/${LAB_REPO}/refs/heads/${LAB_REF}/control-node-setup.yml}"
+export ANSIBLE_INTERPRETER_PYTHON=/usr/bin/python3
+
 # --- End Configuration ---
 
 if [[ ${UID} -ne 0 ]]; then

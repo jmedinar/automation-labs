@@ -436,7 +436,7 @@
 
         - name: Copy lab README files to the student's home directory
           ansible.builtin.copy:
-            src: "{{ lab_home }}/.lab/labs/*/README.adoc"
+            src: "{{ lab_home }}/.lab/managed-nodes/labs/*/README.adoc"
             dest: "{{ lab_workspace }}/labs/"
             force: true
             owner: "{{ lab_user }}"
