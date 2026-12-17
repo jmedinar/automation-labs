@@ -427,6 +427,8 @@
           changed_when: true
 
         - name: Create the labs directory
+          become: true
+          become_user: "{{ lab_user }}"
           ansible.builtin.file:
             path: "{{ lab_workspace }}/labs"
             state: directory
@@ -435,13 +437,17 @@
             mode: "0700"
 
         - name: Copy lab README files to the student's home directory
+          become: true
+          become_user: "{{ lab_user }}"
           ansible.builtin.copy:
-            src: "{{ lab_home }}/.lab/managed-nodes/labs/*/README.adoc"
-            dest: "{{ lab_workspace }}/labs/"
+            src: "{{ item }}"
+            dest: "{{ lab_workspace }}/labs/{{ item | dirname | basename }}.adoc"
+            remote_src: true
             force: true
             owner: "{{ lab_user }}"
             group: "{{ lab_user }}"
             mode: "0644"
+          loop: "{{ query('fileglob', lab_workspace ~ '/managed-nodes/labs/*/README.adoc') }}"
 
         - name: Install the student's Ansible configuration (keeps local edits)
           ansible.builtin.copy:
