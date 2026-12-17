@@ -426,6 +426,23 @@
           ansible.builtin.command: /usr/local/bin/nodectl update
           changed_when: true
 
+        - name: Create the labs directory
+          ansible.builtin.file:
+            path: "{{ lab_workspace }}/labs"
+            state: directory
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0700"
+
+        - name: Copy lab README files to the student's home directory
+          ansible.builtin.copy:
+            src: "{{ lab_home }}/.lab/labs/*/README.adoc"
+            dest: "{{ lab_workspace }}/labs/"
+            force: true
+            owner: "{{ lab_user }}"
+            group: "{{ lab_user }}"
+            mode: "0644"
+
         - name: Install the student's Ansible configuration (keeps local edits)
           ansible.builtin.copy:
             src: "{{ lab_workspace }}/managed-nodes/ansible.cfg"
