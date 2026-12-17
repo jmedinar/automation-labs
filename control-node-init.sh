@@ -44,7 +44,7 @@ fi
 
 # Every collection the playbook uses must exist before it loads.
 ansible-galaxy collection install -U ansible.posix community.general community.crypto >/dev/null
-if ! ansible-playbook -i 'localhost,' -e "lab_repo=${LAB_REPO}" -e "lab_ref=${LAB_REF}" "${PLAYBOOK}"; then
+if ! ANSIBLE_INTERPRETER_PYTHON=auto_silent ansible-playbook -i 'localhost,' -e "lab_repo=${LAB_REPO}" -e "lab_ref=${LAB_REF}" "${PLAYBOOK}"; then
     echo "Error: the setup playbook failed; fix the error above and run this script again." >&2
     exit 4
 fi
