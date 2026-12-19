@@ -1,5 +1,4 @@
 = Lab 20: Filters and Tests
-:toc:
 :icons: font
 
 Filters transform a value (`{{ value | filter }}`) and tests answer a true or false question about a value (`value is test`). Both run on the control node while Ansible templates a task. In this lab you build a small playground of playbooks, predict each result before you run it, and finish with a quiz that checks your predictions with `ansible.builtin.assert`.
@@ -607,25 +606,9 @@ TIP: Line 3 of the list is quoted. Without the quotes YAML reads `{'large': 3}` 
 
 Now break it on purpose: change `== 3` to `== 4` in the first line and run again. Read which condition failed.
 
-== Challenge
-
-. Add three asserts of your own to `quiz.yml`: one with `regex_replace`, one with `difference`, one with `version('…', '<')`.
-. Using `vars.yml`, print a single comma-separated string with the names of the *inactive* users in upper case.
-. Write a play against `managed` that prints `ansible_facts['hostname'] | upper` and the total memory in GB (`memtotal_mb`, divided and rounded to one decimal).
-. Use `ansible.builtin.stat` and `when: ... is not ...` to create `/tmp/lab20.txt` on a node only if it does not exist yet.
-
 == Clean up
 
 [source,shell]
 ----
 ansible managed -m ansible.builtin.file -a 'path=/tmp/lab20.txt state=absent'
 ----
-
-== What you practiced
-
-* `default`, `default(value, true)`, and `omit`.
-* String, number, boolean, list, dictionary, hashing, and encoding filters.
-* `selectattr`, `rejectattr`, `map`, `to_json`, `to_nice_yaml`, `from_yaml`.
-* Tests for definitions, types, truthiness, regular expressions, membership, and versions.
-* Control node path tests versus `stat` on a managed node, and tests on registered results.
-* Verifying expectations with `ansible.builtin.assert`.

@@ -1,5 +1,4 @@
 = Lab 4: Ansible Configuration File
-:toc:
 :icons: font
 
 Ansible reads exactly *one* configuration file per run, and never merges several. In this lab you write the same settings with different values into the global file, your home file, and a project file. The color of the output and the remote user show you which file won. Then you override the file with environment variables, command-line options, and inventory variables.
@@ -20,59 +19,57 @@ Ansible reads exactly *one* configuration file per run, and never merges several
 
 [source,shell]
 ----
-nodectl start lab4
-nodectl inventory
-mkdir -p ~/lab4 && cd ~/lab4
+$ nodectl start lab4
+$ nodectl inventory
+$ mkdir -p ~/lab4 && cd ~/lab4
 ----
 
+[IMPORTANT]
+====
 You edit configuration files that every other lab depends on. Back them up first:
 
 [source,shell]
 ----
-cp ~/.ansible.cfg ~/.ansible.cfg.orig
-sudo cp /etc/ansible/ansible.cfg /etc/ansible/ansible.cfg.orig
+$ cp ~/.ansible.cfg ~/.ansible.cfg.orig
+$ sudo cp /etc/ansible/ansible.cfg /etc/ansible/ansible.cfg.orig
 ----
+====
 
 IMPORTANT: Do the *Clean up* section at the end, even if you stop halfway. The next labs expect the original files.
 
 == Exercise 1: Which file is in use?
 
+Use the `--version` option to see which configuration file is in use:
+
 [source,shell]
 ----
-ansible --version | grep 'config file'
-ansible-config view
-ansible-config dump --only-changed
+$ ansible --version
 ----
 
-[source,text]
+`view` prints the winning file. 
+
+[source,shell]
 ----
-  config file = /home/student/.ansible.cfg
-[defaults]
-# ~/.lab/inventory.ini is replaced by "nodectl start <lab>" with that lab's inventory.
-inventory = ~/.lab/inventory.ini
-...
-DEFAULT_HOST_LIST(/home/student/.ansible.cfg) = ['/home/student/.lab/inventory.ini']
-DEFAULT_PRIVATE_KEY_FILE(/home/student/.ansible.cfg) = /home/student/.ssh/id_ansible_ed25519
-...
+$ ansible-config view
 ----
 
-`view` prints the winning file. `dump --only-changed` prints every setting that differs from the built-in default, and the file it came from, in parentheses.
+`dump --only-changed` prints every setting that differs from the built-in default, and the file it came from, in parentheses.
+
+[source,shell]
+----
+$ ansible-config dump --only-changed
+----
 
 The lab4 inventory does not set `ansible_user`, and your file does not set `remote_user`. Which account does Ansible log in with? Ask with `-vvv`:
 
 [source,shell]
 ----
-ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
-whoami
-----
-
-[source,text]
-----
-<10.8.0.61> ESTABLISH SSH CONNECTION FOR USER: student
+$ ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
+$ whoami
 ----
 
 .Check your work
-With nothing set, Ansible uses your *local* account name (book 3.8). The lab account on the node is also `student`, so it works by coincidence. Exercise 3 makes the choice explicit.
+With nothing set, Ansible uses your *local* account name but reports *None* (book 3.8). The lab account on the node is also `student`, *so it works by coincidence*.
 
 == Exercise 2: The global file, /etc/ansible/ansible.cfg
 
@@ -80,9 +77,7 @@ With nothing set, Ansible uses your *local* account name (book 3.8). The lab acc
 
 [source,shell]
 ----
-ansible-config init --disabled | sudo tee /etc/ansible/ansible.cfg > /dev/null
-grep -c '' /etc/ansible/ansible.cfg
-grep -n -E '^\[|^;(inventory|remote_user|private_key_file|host_key_checking)=' /etc/ansible/ansible.cfg | head -20
+$ ansible-config init --disabled | sudo tee /etc/ansible/ansible.cfg > /dev/null
 ----
 
 Edit it with `sudo vim /etc/ansible/ansible.cfg`. Uncomment and set these lines in the sections where they already are:
@@ -103,30 +98,27 @@ Run Ansible again:
 
 [source,shell]
 ----
-ansible --version | grep 'config file'
-ansible managed -m ansible.builtin.ping
+$ ansible --version | grep 'config file'
+$ ansible managed -m ansible.builtin.ping
 ----
 
-Nothing changed: the output is still green, and the file in use is still `~/.ansible.cfg`. The home file is higher in the search order, so the global file is never read. Move the home file out of the way:
+Nothing changed: the output is still green, and the file in use is still `~/.ansible.cfg`. The home file is higher in the search order, so the global file is never read. Move the home file out of the way and run the commands again:
 
 [source,shell]
 ----
-mv ~/.ansible.cfg ~/.ansible.cfg.lab
-ansible --version | grep 'config file'
-ansible managed -m ansible.builtin.ping
-ansible managed -m ansible.builtin.ping -u student
+$ mv ~/.ansible.cfg ~/.ansible.cfg.lab
+$ ansible --version | grep 'config file'
+$ ansible managed -m ansible.builtin.ping
 ----
 
-[source,text]
+The ping is trying to log in as `root`, which does not trust your key. `-u student` on the command line beats `remote_user` from the file (book 6.2).
+
+[source,shell]
 ----
-  config file = /etc/ansible/ansible.cfg
-node1 | UNREACHABLE! => { ... "root@10.8.0.61: Permission denied (publickey,...)" ...}
-node1 | SUCCESS => { ... }      <- printed in purple
+$ ansible managed -m ansible.builtin.ping -u student
 ----
 
-.Check your work
-* The first ping logged in as `root`, which does not trust your key. `-u student` on the command line beat `remote_user` from the file (book 6.2).
-* The successful result is purple: the `[colors]` section of the global file is active.
+The successful result is purple: the `[colors]` section of the global file is active.
 
 == Exercise 3: The home file, ~/.ansible.cfg
 
@@ -134,8 +126,8 @@ Put your home file back, and add the same two settings with other values:
 
 [source,shell]
 ----
-mv ~/.ansible.cfg.lab ~/.ansible.cfg
-vim ~/.ansible.cfg
+$ mv ~/.ansible.cfg.lab ~/.ansible.cfg
+$ vim ~/.ansible.cfg
 ----
 
 Add `remote_user` to `[defaults]`, and a new `[colors]` section at the end:
@@ -152,12 +144,11 @@ ok = cyan
 
 [source,shell]
 ----
-ansible managed -m ansible.builtin.ping
-ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
-ansible-config dump --only-changed | grep -E 'REMOTE_USER|COLOR_OK'
+$ ansible managed -m ansible.builtin.ping
+$ ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
+$ ansible-config dump --only-changed | grep -E 'REMOTE_USER|COLOR_OK'
 ----
 
-.Check your work
 The output is cyan and the user is `student`, both from `~/.ansible.cfg`. The purple and `root` in the global file are ignored, because only one file is read.
 
 == Exercise 4: The project file, ./ansible.cfg
@@ -166,7 +157,8 @@ A project directory can carry its own `ansible.cfg`. It is used when you run Ans
 
 [source,shell]
 ----
-mkdir -p ~/lab4/project && cd ~/lab4/project
+$ mkdir -p ~/lab4/project && cd ~/lab4/project
+$ vim ansible.cfg
 ----
 
 .ansible.cfg
@@ -181,18 +173,13 @@ ok = yellow
 
 [source,shell]
 ----
-ansible --version | grep 'config file'
-ansible managed -m ansible.builtin.ping
-----
-
-[source,text]
-----
-  config file = /home/student/lab4/project/ansible.cfg
-...
-[WARNING]: Could not match supplied host pattern, ignoring: managed
+$ ansible --version | grep 'config file'
+$ ansible managed -m ansible.builtin.ping
 ----
 
 The project file *replaced* `~/.ansible.cfg` completely, so Ansible lost the inventory, the key, and the remote user (book 6.1). Without an `inventory` setting, Ansible falls back to the built-in default, `/etc/ansible/hosts`, which has no `managed` group. Add what this project needs:
+
+Complete the ansible.cfg file with the missing keys:
 
 [source,ini]
 ----
@@ -209,45 +196,48 @@ ok = yellow
 
 [source,shell]
 ----
-ansible managed -m ansible.builtin.ping
-ansible-config dump --only-changed
-----
-
-[source,text]
-----
-node1 | SUCCESS =>
-    changed: false
-    ping: pong
+$ ansible managed -m ansible.builtin.ping
+$ ansible-config dump --only-changed
 ----
 
 The result is yellow, and printed as YAML instead of JSON. Now leave the directory and compare:
 
 [source,shell]
 ----
-cd ~/lab4
-ansible managed -m ansible.builtin.ping
-ansible --version | grep 'config file'
+$ cd ~/lab4
+$ ansible managed -m ansible.builtin.ping
 ----
 
 .Check your work
-In `~/lab4` the output is cyan JSON again. The file depends on the directory you run from, not on where the playbook lives. `ansible-playbook ~/lab4/project/site.yml`, started from your home directory, would use `~/.ansible.cfg`.
+In `~/lab4` the output is cyan JSON again. The file depends on the directory you run from, not on where the playbook lives.
 
 == Exercise 5: The ANSIBLE_CONFIG environment variable
 
 `ANSIBLE_CONFIG` is the first place Ansible looks. It beats even the project file. It can name a file, or a directory that contains `ansible.cfg`:
 
+Back into the project directory we will expect the color to be yellow, because the project file sets it to yellow.
+
 [source,shell]
 ----
-cd ~/lab4/project
-ANSIBLE_CONFIG=/etc/ansible/ansible.cfg ansible --version | grep 'config file'
-ANSIBLE_CONFIG=~/.ansible.cfg ansible managed -m ansible.builtin.ping
-export ANSIBLE_CONFIG=~/lab4/project
-cd ~ && ansible managed -m ansible.builtin.ping
-unset ANSIBLE_CONFIG
+$ cd ~/lab4/project
+$ ansible managed -m ansible.builtin.ping
 ----
 
-.Question
-After `export ANSIBLE_CONFIG=~/lab4/project`, which color did the ping from your home directory print, and why?
+But if we set the ANSIBLE_CONFIG environment variable to the file in the home directory, the color will be cyan, because the home file sets it to cyan.
+
+[source,shell]
+----
+$ ANSIBLE_CONFIG=~/.ansible.cfg ansible managed -m ansible.builtin.ping
+----
+
+The above command sets the environment variable only for the duration of the command. To set it in the current shell session, we can use the `export` command. It will be set for the duration of the shell session, or until it is unset. Won't matter your current working directory.
+
+[source,shell]
+----
+$ export ANSIBLE_CONFIG=~/.ansible.cfg
+$ ansible managed -m ansible.builtin.ping
+$ unset ANSIBLE_CONFIG
+----
 
 == Exercise 6: A world-writable directory is skipped
 
@@ -255,22 +245,11 @@ Anyone can write to a world-writable directory such as `/tmp`, and could plant a
 
 [source,shell]
 ----
-mkdir -p /tmp/shared-project
-cp ~/lab4/project/ansible.cfg /tmp/shared-project/
-chmod 777 /tmp/shared-project
-cd /tmp/shared-project
-ansible --version | grep -E 'WARNING|config file'
-----
-
-[source,text]
-----
-[WARNING]: Ansible is being run in a world writable directory (/tmp/shared-project), ignoring it as an ansible.cfg source. ...
-  config file = /home/student/.ansible.cfg
-----
-
-[source,shell]
-----
-cd ~/lab4 && rm -rf /tmp/shared-project
+$ mkdir -p /tmp/shared-project
+$ cp ~/lab4/project/ansible.cfg /tmp/shared-project/
+$ chmod 777 /tmp/shared-project
+$ cd /tmp/shared-project
+$ ansible managed -m ansible.builtin.ping
 ----
 
 == Exercise 7: What overrides the file
@@ -279,15 +258,10 @@ For one setting, Ansible uses the first source that defines it: a keyword or inv
 
 [source,shell]
 ----
-cd ~/lab4/project
-ANSIBLE_REMOTE_USER=nobody ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
-ANSIBLE_REMOTE_USER=nobody ansible managed -m ansible.builtin.ping -vvv -u student | grep ESTABLISH
-----
-
-[source,text]
-----
-<10.8.0.61> ESTABLISH SSH CONNECTION FOR USER: nobody
-<10.8.0.61> ESTABLISH SSH CONNECTION FOR USER: student
+$ cd ~/lab4/project
+$ ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
+$ ANSIBLE_REMOTE_USER=sync ansible managed -m ansible.builtin.ping -vvv | grep ESTABLISH
+$ ANSIBLE_REMOTE_USER=sync ansible managed -m ansible.builtin.ping -vvv -u student | grep ESTABLISH
 ----
 
 The environment variable beat the file, and `-u` beat the environment variable. Now an inventory variable. Create a project inventory that sets `ansible_user` on the host:
@@ -301,51 +275,21 @@ node1 ansible_host=10.8.0.61 ansible_user=nobody
 
 [source,shell]
 ----
-ansible managed -i inventory.ini -m ansible.builtin.ping -u student -vvv | grep ESTABLISH
+$ ANSIBLE_REMOTE_USER=sync ansible managed -i inventory.ini -u student -m ansible.builtin.ping -vvv | grep ESTABLISH
 ----
 
 The inventory variable wins even over `-u`. The same rule holds for privilege escalation: `become = false` in the file loses to `-b` on the command line:
 
-[source,shell]
-----
-ansible managed -m ansible.builtin.command -a whoami
-ansible managed -m ansible.builtin.command -a whoami -b
-----
-
-Fill in the table with the user each command logged in as:
-
-[cols="3,1",options="header"]
-|===
-| Sources that set the remote user | User used
-| project ansible.cfg only |
-| ansible.cfg + `ANSIBLE_REMOTE_USER` |
-| ansible.cfg + `ANSIBLE_REMOTE_USER` + `-u` |
-| all of them + inventory `ansible_user` |
-|===
-
-== Challenge
-
-. Generate a full configuration file with every plugin option: `ansible-config init --disabled -t all > all.cfg`. How many lines does it have? Find the `[ssh_connection]` section in it.
-. Set `forks = 2` in the project file, then confirm it with `ansible-config dump | grep -i forks`.
-. Which setting in the project file would make every play gather no facts by default? Find it with `ansible-config list | less` and test it.
-
-== Clean up
+== Clean up (IMPORTANT)
 
 Restore the original files, and confirm that the home file is the one in use again:
 
 [source,shell]
 ----
-sudo mv /etc/ansible/ansible.cfg.orig /etc/ansible/ansible.cfg
-mv ~/.ansible.cfg.orig ~/.ansible.cfg
-unset ANSIBLE_CONFIG ANSIBLE_REMOTE_USER
-cd ~ && ansible --version | grep 'config file'
-nodectl destroy lab4
+$ rm -rf /tmp/shared-project
+$ sudo mv /etc/ansible/ansible.cfg.orig /etc/ansible/ansible.cfg
+$ mv ~/.ansible.cfg.orig ~/.ansible.cfg
+$ unset ANSIBLE_CONFIG ANSIBLE_REMOTE_USER
+$ cd ~ && ansible --version | grep 'config file'
+$ nodectl destroy lab4
 ----
-
-== What you practiced
-
-* Reading `ansible --version`, `ansible-config view`, and `ansible-config dump --only-changed`.
-* Creating configuration files with `ansible-config init --disabled`.
-* The search order: `ANSIBLE_CONFIG`, `./ansible.cfg`, `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`.
-* One file per run: a project file replaces the home file instead of extending it.
-* Overrides: inventory variables, then command-line options, then environment variables, then the file, then defaults.

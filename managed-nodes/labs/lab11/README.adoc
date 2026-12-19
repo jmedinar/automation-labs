@@ -1,5 +1,4 @@
 = Lab 11: Project Layout, Imports and Includes
-:toc:
 :icons: font
 
 Real projects split their automation into several files. In this lab you learn where Ansible looks
@@ -387,14 +386,6 @@ node2 : ok=7    changed=0    unreachable=0    failed=0 ...      <- second run
 NOTE: Handlers defined inside an included task file may not be notified reliably. Keep handlers on
 the play (or in a role). You work with handlers in a later lab.
 
-== Challenge
-
-. Add a `when: ansible_facts['distribution'] == 'Fedora'` to the include in `loop-include.yml`. Is it
-  checked once or once per item?
-. Write `stop-service.yml` that stops a service named by a variable, and include it from a play
-  only when a variable `stop_it` is `true` (pass it with `-e stop_it=true`).
-. Make `site.yml` also import `parametrized.yml` and run the whole project with one command.
-
 == Clean up
 
 You installed and started services on node1 and node2. Recreate clean nodes:
@@ -403,11 +394,3 @@ You installed and started services on node1 and node2. Recreate clean nodes:
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* Relative paths inside YAML resolve from the task file and the playbook; command-line paths resolve from your shell.
-* `import_playbook` builds a `site.yml` from smaller playbooks.
-* `import_tasks` is static: its tasks are listed, tagged, and startable one by one.
-* `include_tasks` is dynamic: it can loop and use runtime values, but acts as one unit for tags and listing.
-* A task file with variables is a small reusable building block.

@@ -1,5 +1,4 @@
 = Lab 13: Registered Results, Lookups and Environment
-:toc:
 :icons: font
 
 Tasks return data. In this lab you save that data with `register`, read single fields from it, and
@@ -399,15 +398,6 @@ APP_ENV is lab
 Run `ansible-playbook environment.yml` again. Does the second task still print an empty `APP_ENV`?
 (Hint: Ansible's command module does not start a login shell.)
 
-== Challenge
-
-. Register `ansible.builtin.stat` of `/etc/lab-marker` on all nodes and print only the nodes where
-  `stat.exists` is true.
-. Use `query('ansible.builtin.fileglob', 'notes/*.txt')` in a `loop` with
-  `lookup('ansible.builtin.file', item)` to print the content of every note.
-. Use the `password` lookup to give each node its own password file
-  (`credentials/{{ inventory_hostname }}`) and print the length of each password.
-
 == Clean up
 
 You changed `/etc/lab-marker` and `~/.bash_profile` on the nodes. Recreate clean nodes:
@@ -416,11 +406,3 @@ You changed `/etc/lab-marker` and `~/.bash_profile` on the nodes. Recreate clean
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* `register` stores a result per host; read `rc`, `stdout`, `stdout_lines`, and `stderr` from it.
-* `changed_when: false` and `failed_when` make the result say what really happened.
-* A registered loop holds a `results` list; `item.item` is the original value.
-* Lookups (`file`, `env`, `pipe`, `fileglob`, `password`) read the control node; `query` returns a list.
-* `environment` affects only the module process; `lineinfile` makes a value permanent; `set_fact` keeps a value for the rest of the run.

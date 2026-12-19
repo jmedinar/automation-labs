@@ -1,5 +1,4 @@
 = Lab 16: Conditionals and Loops
-:toc:
 :icons: font
 
 Real fleets mix distributions, so one playbook must make decisions: `when` decides whether a task runs, and `loop` runs one task for many items. You use the `mixed` environment, one node per distribution, so the conditions have something real to decide.
@@ -354,13 +353,6 @@ ok: [fedora] => (item=eth0) => {
 * Add `- name: Show the whole register` with `ansible.builtin.debug: var: id_results` and find `item`, `stdout`, and `rc` in one of the results.
 * Remove `loop_control` from the users task and compare the output.
 
-== Challenge
-
-. Add a task to `webserver.yml` that writes `/var/www/html/index.html` with the text `Hello from <distribution>` on every node. (Hint: the path is the same on all four; `ansible.builtin.copy` with `content:` works.) Check it with `ansible managed -m ansible.builtin.uri -a 'url=http://localhost/ return_content=true'`.
-. Replace the three install tasks with one `ansible.builtin.package` task whose `name` comes from a dictionary keyed by `os_family`.
-. Add a third user with `groups: developers,auditors` and make the users task skip any user whose name starts with `j` by using a Python method in `when`.
-. Write a task that prints `low memory` only on nodes where `ansible_facts['memtotal_mb']` is under a value you pass with `-e`.
-
 == Clean up
 
 Type this playbook to remove what you installed, or simply run `nodectl reset`.
@@ -418,11 +410,3 @@ Type this playbook to remove what you installed, or simply run `nodectl reset`.
 ----
 ansible-playbook cleanup.yml
 ----
-
-== What you practiced
-
-* `when` with booleans, `is defined`, comparisons, `in`, and Python methods.
-* Conditions on facts and on registered results; `and`, `or`, lists, and folded blocks.
-* One playbook that handles the Red Hat, Debian, and SUSE families.
-* `loop` over lists, lists of dictionaries, registered `results`, and `dict2items`.
-* `loop_control: label` and `when` evaluated per item.

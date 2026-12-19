@@ -1,5 +1,4 @@
 = Lab 24: Capstone: A Multi-Distribution Web Service
-:toc:
 :icons: font
 
 This capstone puts the whole book together. You build one project that deploys a small web service to four different Linux distributions: Fedora, CentOS Stream, Ubuntu, and openSUSE. You get the requirements, the project skeleton, and the key snippets. Writing the rest is up to you. When you finish, one command configures all four nodes, a second run changes nothing, and `ansible-lint` reports no failures.
@@ -399,13 +398,6 @@ WARNING: Run `--check` only after the first real run. On a node where Apache was
 |R10: `--check --diff --tags content` shows the template change |5
 |===
 
-== Challenge
-
-. Pretend Suse is no longer supported: run `ansible-playbook site.yml --tags never -e '{"supported_os_families": ["RedHat", "Debian"]}'`. Explain why only tasks tagged `always` ran, and why only `opensuse` failed.
-. Add an `about.html` page rendered from a list variable `site_team` with a `{% for %}` loop, deployed by the same handler logic.
-. Roll out a template change with `serial: 1` and `max_fail_percentage: 0`, and break one node on purpose to see the rollout stop.
-. Add `callbacks_enabled = ansible.posix.profile_tasks` and find the slowest task of a first run on a reset lab (`nodectl reset`).
-
 == Clean up
 
 [source,shell]
@@ -415,11 +407,3 @@ nodectl reset
 
 Keep `~/lab24`: it is a good reference project. Do not commit `~/.vault-pass-lab24`.
 
-== What you practiced
-
-* A complete project layout with `ansible.cfg`, inventory groups, `group_vars`, and `host_vars`.
-* Ansible Vault with a password file, the `vault_` naming convention, and `no_log`.
-* Roles with defaults, per-family `vars` files, templates, and handlers.
-* Facts-driven differences between RedHat, Debian, and Suse families.
-* Tags, `pre_tasks`, `post_tasks`, `delegate_to: localhost`, and `uri`.
-* Proving quality with `--syntax-check`, `ansible-lint`, `--check --diff`, and idempotence.

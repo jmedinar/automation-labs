@@ -1,5 +1,4 @@
 = Lab 15: Handlers and Error Handling
-:toc:
 :icons: font
 
 Handlers run only when a task reports `changed`, so a service restarts only when its configuration really changed. In this lab you notify handlers in several ways, decide what counts as a failure or a change, and recover from failures with blocks.
@@ -418,24 +417,9 @@ fatal: [node1]: FAILED! => {"changed": false, "msg": "Stopped because stop_here 
 
 Question: the recap shows `failed=0` even though `/bin/false` failed. Which counter records it instead?
 
-== Challenge
-
-. In `handlers.yml`, add a second configuration task for `/etc/httpd/conf.d/status.conf` that notifies the same handler. Change both files in one run and count how many times httpd restarts.
-. Move the handlers of `handlers.yml` into `restart-handlers.yml` and load them with `ansible.builtin.import_tasks` under `handlers:`.
-. Add `any_errors_fatal: true` to `force.yml`, target `managed`, and observe what happens to the other nodes when node1 fails.
-. Write a block that installs a package from a variable and, in `rescue`, prints a friendly message when the package does not exist.
-
 == Clean up
 
 [source,shell]
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* Handlers that run only on change, once per play section.
-* Handler order, `listen` topics, and `meta: flush_handlers`.
-* Lost restarts after a failure, and `force_handlers` / `--force-handlers`.
-* `ignore_errors`, `failed_when`, `changed_when`, `creates`, `assert`, and `fail`.
-* `block`, `rescue`, `always`, and `when` on a block.

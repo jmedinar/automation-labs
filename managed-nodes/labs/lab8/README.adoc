@@ -1,13 +1,12 @@
 = Lab 8: Targeting: Host Patterns and --limit
-:toc:
 :icons: font
 
-Every play and every ad hoc command starts with a host pattern. In this lab you practice every
-pattern form from the book on made-up inventories, where `--list-hosts` shows the match without
-connecting to anything, and then use patterns and `--limit` against the real lab nodes.
+Every play and every ad hoc command starts with a host pattern. In this lab you practice every pattern form using 12 nodes from the `cuackbrain.corp.internal` domain on a made-up inventory.
+
+To make this exploration agile we will use `--list-hosts` to show the match without connecting or modifying anything, and then use patterns and `--limit` to target the real lab nodes.
 
 *Book:* Chapter 5.3 Limiting hosts and Chapter 7. Targeting (7.1, 7.2) +
-*Environment:* general (node1-node4, Fedora) +
+*Environment:* lab8 (usw1-prod-core-lb01-a9f2.cuackbrain.corp.internal, usw1-prod-app-web01-b4c8.cuackbrain.corp.internal, usw1-prod-app-web02-d7e1.cuackbrain.corp.internal, usw1-prod-data-db01-f3a9.cuackbrain.corp.internal, usw1-stg-app-web01-c2b5.cuackbrain.corp.internal, use2-prod-core-dns01-e8d4.cuackbrain.corp.internal, use2-prod-app-api01-g1h6.cuackbrain.corp.internal, use2-prod-app-api02-j5k3.cuackbrain.corp.internal, use2-dev-app-web01-m9n2.cuackbrain.corp.internal, use2-dev-data-db01-p4q7.cuackbrain.corp.internal, euc1-prod-app-web01-r6s1.cuackbrain.corp.internal, euc1-stg-data-cache01-t8v5.cuackbrain.corp.internal) +
 *Time:* about 40 minutes
 
 == Goals
@@ -24,10 +23,8 @@ This lab uses the nodes of the `general` lab. It has no nodes of its own.
 
 [source,shell]
 ----
-nodectl start general
-nodectl status
-mkdir -p ~/lab8 && cd ~/lab8
-ansible managed -m ansible.builtin.ping
+$ nodectl start general
+$ mkdir -p ~/lab8 && cd ~/lab8
 ----
 
 IMPORTANT: Quote every pattern in the shell. The shell expands `*` and treats `!` as history
@@ -269,21 +266,6 @@ node1 and node3 run: `--limit` intersects with `hosts:`, it does not replace it.
 Change `hosts:` to `!db` without quotes and run `--syntax-check`. Read the error, then try
 `*.example.com` without quotes. Put the quotes back.
 
-== Challenge
-
-. Write one pattern for `patterns.ini` that selects every host in a datacenter except the `test` hosts.
-. Select the two `new` hosts with a regular expression.
-. Run `play_hosts.yml` against everything except node1, using only `--limit`.
-. Add the play keyword `order: reverse_sorted` (book 5.1.1) to `play_hosts.yml` and watch the order of the hosts change.
-
 == Clean up
 
 Nothing on the nodes was changed. Remove the project directory if you want: `rm -rf ~/lab8`.
-
-== What you practiced
-
-* Host, group, wildcard, `,`/`:` (or), `&` (and), `!` (not), `~` (regex) and index patterns
-* `--limit` to narrow a play, and why repeating it does not merge patterns
-* `--list-hosts` to check a match without connecting
-* Quoting patterns in the shell and in YAML
-* `ansible_play_hosts` and failed hosts leaving the play

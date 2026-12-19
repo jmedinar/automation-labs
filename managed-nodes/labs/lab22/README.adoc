@@ -1,5 +1,4 @@
 = Lab 22: Collections
-:toc:
 :icons: font
 
 A collection packages modules, plugins, roles, and documentation under one namespace. In this lab you look at the collections already on your control node, learn where Ansible searches for them, and then build your own collection `local.colors`. It holds the `blue` test plugin from Lab 21 and a small role. You package it as a tarball and install it somewhere else. Everything stays on the control node: nothing is downloaded.
@@ -394,13 +393,6 @@ The book's listing needs three corrections for ansible-core 2.20:
 
 Remove the `plugin_filters_cfg` line from `ansible.cfg` when you are done.
 
-== Challenge
-
-. Add a filter plugin `plugins/filter/shout.py` to `local.colors` that upper-cases a string and adds `!`. Call it as `{{ 'hello' | local.colors.shout }}`.
-. Bump the collection version to `1.1.0` in `galaxy.yml`, build it again, and upgrade `~/lab22-other` from the new tarball.
-. Write `meta/runtime.yml` with `requires_ansible: '>=2.16.0'` and rebuild. Where does that value appear in the tarball?
-. Run `ansible-doc -t test local.colors.blue`. Why does it report missing documentation? (Hint: the book's 19.7 note about documenting before publishing.)
-
 == Clean up
 
 [source,shell]
@@ -409,11 +401,3 @@ rm -rf ~/lab22-other
 ----
 
 Keep `~/lab22`; nothing was changed on the managed nodes.
-
-== What you practiced
-
-* FQCNs, play-level `collections:`, and why `ansible-lint` prefers FQCNs.
-* `ansible-galaxy collection list`, `ansible-doc`, `collections_path`, and `ANSIBLE_COLLECTIONS_PATH`.
-* `ansible-galaxy collection init`, `plugins/test/`, and roles inside a collection.
-* `ansible-galaxy collection build` and installs from a tarball and from `requirements.yml`.
-* Blocking modules with `plugin_filters_cfg` and `module_rejectlist`.

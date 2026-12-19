@@ -1,9 +1,7 @@
 = Lab 5: Ansible Architecture and Command-Line Tools
-:toc:
 :icons: font
 
-Before writing playbooks, get to know the engine. In this lab you use every command-line tool
-that ships with ansible-core, follow one task from your keyboard to the managed node and back,
+Before writing playbooks, get to know the engine. In this lab you follow one task from your keyboard to the managed node and back,
 and make Ansible produce each of the possible task results on purpose.
 
 *Book:* Chapter 3. Ansible Architecture (3.1-3.12) +
@@ -12,194 +10,26 @@ and make Ansible produce each of the possible task results on purpose.
 
 == Goals
 
-* Read `ansible --version` and find the configuration file and the collection paths.
-* Use `ansible`, `ansible-playbook`, `ansible-inventory`, `ansible-config`, `ansible-doc` and `ansible-galaxy`.
-* Watch the steps of one task with `-vvv` and find the module Ansible copies to the node.
-* Tell modules, plugins and collections apart.
-* See the difference between the local account, the remote account and `become`.
-* See how `forks` changes the time a command takes.
 * Produce the results `ok`, `changed`, `skipped`, `failed` and `unreachable`.
 
 == Before you start
 
-This lab uses the nodes of the `general` lab. It has no nodes of its own.
+This lab uses the nodes of the `general` lab.
 
 [source,shell]
 ----
-nodectl start general
-nodectl status
-mkdir -p ~/lab5 && cd ~/lab5
-ansible managed -m ansible.builtin.ping
+$ nodectl start general
+$ mkdir -p ~/lab5 && cd ~/lab5
+$ ansible managed -m ansible.builtin.ping
 ----
 
 Every node must answer `"ping": "pong"`.
 
-== Exercise 1: What ansible-core is
-
-`ansible --version` tells you which engine runs, with which Python, and which configuration file it
-selected (book 3.2). When something loads from the wrong place, start here.
-
-[source,shell]
-----
-ansible --version
-----
-
-[source,text]
-----
-ansible [core 2.x.y]
-  config file = /home/student/.ansible.cfg
-  configured module search path = [...]
-  ansible python module location = /usr/lib/python3.x/site-packages/ansible
-  ansible collection location = /home/student/.ansible/collections:/usr/share/ansible/collections
-  executable location = /usr/bin/ansible
-  python version = 3.x.y (...)
-----
-
-.Questions
-. Which configuration file is in use? Open it with `cat` and find the `inventory` line.
-. Run `cd /tmp && ansible --version | grep 'config file'`. Is it the same file? Why? (book 6.1)
-. In which two directories does Ansible search for collections?
-
-== Exercise 2: One engine, many front doors
-
-Each tool talks to the same engine (book 3.2). Run each command and write one sentence about what
-it showed you.
-
-[source,shell]
-----
-# ansible: one module against a host pattern (an ad hoc command)
-ansible managed -m ansible.builtin.command -a "uptime"
-
-# ansible-inventory: what Ansible loaded from the inventory
-ansible-inventory --graph
-ansible-inventory --list
-ansible-inventory --host node1
-
-# ansible-config: the file in use and the settings that differ from the defaults
-ansible-config view
-ansible-config dump --only-changed
-
-# ansible-doc: documentation that lives on the control node
-ansible-doc -l | wc -l
-ansible-doc -s ansible.builtin.ping
-ansible-doc ansible.builtin.file
-
-# ansible-galaxy: collections installed on this control node
-ansible-galaxy collection list | head -20
-----
-
-`ansible-playbook` runs playbooks (Lab 7) and `ansible-vault` encrypts secrets (Lab 17).
-
-[source,text]
-----
-@all:
-  |--@ungrouped:
-  |--@managed:
-  |  |--node1
-  |  |--node2
-  |  |--node3
-  |  |--node4
-----
-
-TIP: In `ansible-doc`, press `/` to search and `q` to quit. The `EXAMPLES` section at the end is
-the fastest way to learn a module.
-
-.Check your work
-* `ansible-inventory --host node1` shows `ansible_host` and `ansible_user`. Where do those values come from?
-* `ansible-config dump --only-changed` lists `DEFAULT_PRIVATE_KEY_FILE`. Which file set it?
-
-== Exercise 3: How one task runs
-
-Book 3.6 lists the steps under a single `ping`. With `-vvv` you can watch them happen.
-
-[source,shell]
-----
-ansible node1 -m ansible.builtin.ping -vvv
-----
-
-Find these lines in the output:
-
-* `ESTABLISH SSH CONNECTION FOR USER: student`: the connection plugin and the remote account.
-* `mkdir ... ~/.ansible/tmp/ansible-tmp-...`: a temporary directory on the node.
-* `PUT ... AnsiballZ_ping.py`: the module, packed with its support library, copied to the node.
-* `/usr/bin/python3 .../AnsiballZ_ping.py`: the remote Python runs the module.
-* `rm -f -r ...ansible-tmp-...`: the temporary files are removed.
-
-Ansible normally deletes the module after it runs. Keep it this time and look at it on the node:
-
-[source,shell]
-----
-ANSIBLE_KEEP_REMOTE_FILES=1 ansible node1 -m ansible.builtin.ping
-ansible node1 -a "find .ansible/tmp -name 'AnsiballZ*'"
-ssh node1 'head -5 .ansible/tmp/ansible-tmp-*/AnsiballZ_ping.py'
-ansible node1 -a "rm -rf .ansible/tmp"
-----
-
-.Question
-The node does not have Ansible installed (`ssh node1 'rpm -q ansible-core'`). What does it need instead?
-(book 3.4)
-
-== Exercise 4: Modules, plugins and collections
-
-A *module* runs on the managed node. A *plugin* runs on the control node and extends the engine.
-A *collection* packages both (book 3.7). The fully qualified name is `namespace.collection.name`.
-
-[source,shell]
-----
-ansible-doc -t module -l | grep '^ansible.builtin' | head
-ansible-doc -t connection -l
-ansible-doc -t become -l
-ansible-doc -t inventory -l
-ansible-doc -t callback -l | head
-----
-
-.Questions
-. Which connection plugin reaches the lab nodes? Which one would you use for the control node itself?
-. Which become plugin does Ansible use by default?
-. In `ansible.posix.authorized_key`, what are the namespace, the collection and the module?
-
-== Exercise 5: Two accounts and privilege escalation
-
-The local account runs Ansible; the remote account logs in to the node; `become` runs the module as
-another user, usually `root` (book 3.8).
-
-[source,shell]
-----
-whoami
-ansible node1 -a whoami
-ansible node1 -a whoami -b
-----
-
-[source,text]
-----
-student
-node1 | CHANGED | rc=0 >>
-student
-node1 | CHANGED | rc=0 >>
-root
-----
-
-.Question
-Run `ansible node1 -a "cat /etc/shadow"` with and without `-b`. Which run fails and why?
-
-== Exercise 6: Parallel execution
-
-`forks` (default 5) is how many hosts Ansible works on at the same time (book 3.11). Each node sleeps
-for 2 seconds; compare the total time.
-
-[source,shell]
-----
-time ansible managed -a "sleep 2" -f 1
-time ansible managed -a "sleep 2"
-ansible-config dump | grep -i forks
-----
-
-With `-f 1` the four nodes run one after the other; with the default of 5 they run together.
+TIP: `ansible --version` tells you which engine runs, with which Python, and which configuration file it selected. When something loads from the wrong place, start here.
 
 == Exercise 7: Desired state and task results
 
-A task reports one of a small set of results (book 3.12). Type this playbook and make each result
-appear on purpose.
+A task reports one of a small set of results. Type this playbook and make each result appear on purpose.
 
 .outcomes.yml
 [source,yaml]
@@ -228,59 +58,16 @@ appear on purpose.
 
 [source,shell]
 ----
-ansible-playbook outcomes.yml
+$ ansible-playbook outcomes.yml
 ----
 
-[source,text]
-----
-ok: [node1]
-changed: [node1]
-skipping: [node1]
-fatal: [node1]: FAILED! => {"changed": true, "cmd": ["/bin/false"], ... "rc": 1}
-
-PLAY RECAP *********************************************************************
-node1   : ok=2    changed=1    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0
-----
-
-The last result, `unreachable`, means Ansible never got as far as running the module. Use a host
-that does not exist (the trailing comma makes it a host list, not a file):
+The last result to observe is `unreachable`, means Ansible never got as far as running the module. Use a host that does not exist:
 
 [source,shell]
 ----
-ansible all -i 'nosuchhost,' -m ansible.builtin.ping
+$ ansible all -i 'nosuchhost,' -m ansible.builtin.ping
 ----
-
-[source,text]
-----
-nosuchhost | UNREACHABLE! => {
-    "changed": false,
-    "msg": "Task failed: Failed to connect to the host via ssh: ssh: Could not resolve hostname nosuchhost ...",
-    "unreachable": true
-}
-----
-
-.Question
-Why does `ansible.builtin.command: date` report `changed` every time, even though nothing changed on
-the node? Which kind of module would be idempotent?
-
-== Challenge
-
-. Find the option of `ansible-doc` that prints a module's documentation as JSON, and use it on `ansible.builtin.ping`.
-. Make `ansible node1 -m ansible.builtin.ping` unreachable without touching the inventory file. (Hint: `-e ansible_host=...`.)
-. Run the `uptime` command against the four nodes with 2 forks and explain the time it takes.
-. Find the file `ansible-doc` read for `ansible.builtin.ping` (it is printed at the top of the documentation).
 
 == Clean up
 
 Nothing on the nodes was changed. Remove the project directory if you want: `rm -rf ~/lab5`.
-
-== What you practiced
-
-* `ansible --version`, `ansible-config view` and `dump --only-changed`
-* `ansible-inventory --graph`, `--list` and `--host`
-* `ansible-doc` for modules and for each plugin type (`-t`)
-* `ansible-galaxy collection list`
-* Reading `-vvv` output and `ANSIBLE_KEEP_REMOTE_FILES`
-* The local account, the remote account and `-b`
-* `forks` with `-f`
-* The results `ok`, `changed`, `skipped`, `failed` and `unreachable`

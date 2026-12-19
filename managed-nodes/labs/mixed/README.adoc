@@ -1,5 +1,4 @@
 = Mixed Distribution Lab Environment
-:toc:
 :icons: font
 
 The `mixed` environment has one managed node per Linux distribution family. Use it for exercises where the result depends on the host: facts, conditionals, and plays that must install the same service on different distributions.

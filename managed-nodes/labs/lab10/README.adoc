@@ -1,5 +1,4 @@
 = Lab 10: Privilege Escalation and Behavior Directives
-:toc:
 :icons: font
 
 Logging in and becoming root are two separate steps. In this lab you turn privilege escalation on
@@ -451,14 +450,6 @@ List every keyword your Ansible version accepts:
 ansible-doc -t keyword -l | grep -E '^(serial|order|throttle|strategy|ignore_|any_errors|max_fail)'
 ----
 
-== Challenge
-
-. Write a playbook where `become` is `true` on the play but one task must still run as `student`.
-. Use `serial: [1, 2, "100%"]` and predict the batches before you run it.
-. Combine `run_once: true` with a task in `batches.yml`. How many times does it run with `serial: 2`?
-. Set `become = true` in a project `ansible.cfg` (remember it replaces `~/.ansible.cfg`: copy the
-  `inventory` and `private_key_file` lines too) and run `whoami` without `-b`.
-
 == Clean up
 
 You created `appuser`, installed `acl`, and upgraded `httpd`. Recreate clean nodes:
@@ -467,11 +458,3 @@ You created `appuser`, installed `acl`, and upgraded `httpd`. Recreate clean nod
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* Login (`ansible_user`) and privilege (`become`, `become_user`) are separate steps.
-* `become` can come from the host, the task, the play, `-b`, `ANSIBLE_BECOME`, or `ansible.cfg`; the host variable wins.
-* Becoming a non-root user needs `acl` on the managed node.
-* `ignore_errors`, `ignore_unreachable`, `any_errors_fatal`, and `max_fail_percentage` decide what a failure does.
-* `serial`, `order`, `throttle`, `connection: local`, and `strategy` decide how and where tasks run.

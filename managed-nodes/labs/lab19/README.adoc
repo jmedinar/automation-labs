@@ -1,5 +1,4 @@
 = Lab 19: Roles
-:toc:
 :icons: font
 
 A role packages tasks, handlers, templates, files, and variables in a standard directory layout, so the same automation can be reused in many playbooks. In this lab you build the book's `motd` role, then a small `webserver` role with a handler, a template, a static file, and a dependency on a `common` role.
@@ -465,25 +464,9 @@ roles:
     version: 4.1.0
 ----
 
-== Challenge
-
-. Add a `webserver_packages` list to the webserver defaults (for example `httpd` and `mod_ssl`) and install it in one task.
-. Move the `Check the home page` task into the role as a second tasks file `tasks/verify.yml`, and call it from `tasks/main.yml` with `ansible.builtin.import_tasks`.
-. Run `ansible-lint roles/` and fix the findings in the generated `meta/main.yml` files.
-. Give the `common` role a default `common_marker_text` and pass a different value through the dependency in `roles/webserver/meta/main.yml`.
-
 == Clean up
 
 [source,shell]
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* `ansible-galaxy role init` and the role directory layout.
-* Role `defaults/` versus `vars/`, and overriding them from the play and with `-e`.
-* Handlers, templates, and static files inside a role.
-* pre_tasks, roles, tasks, post_tasks, and flushing role handlers.
-* `import_role`, `include_role` with `when` and `loop`, dependencies, and `allow_duplicates`.
-* Reading `requirements.yml` and the Galaxy commands.

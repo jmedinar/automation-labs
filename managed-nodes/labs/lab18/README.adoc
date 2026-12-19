@@ -1,5 +1,4 @@
 = Lab 18: Templates
-:toc:
 :icons: font
 
 The `copy` module places a fixed file. The `template` module renders a Jinja2 file on the control node first, with variables, facts, loops, and conditions, and then copies the result. In this lab you write templates for a message of the day, a report, an application configuration, and a hosts file built from the inventory.
@@ -415,24 +414,9 @@ fatal: [node1]: FAILED! => {"changed": false, ... "msg": "failed to validate", .
 
 Check that the good file is still installed: `ansible node1 -b -a 'cat /etc/sudoers.d/lab'`. Put the colon back.
 
-== Challenge
-
-. Add a `{% else %}` branch to `lab-app.conf.j2` that writes `[debug]` with `trace = false`.
-. Make `hosts.j2` skip the current host by adding `if host != inventory_hostname` to the `for` line.
-. Use `ansible.builtin.template` with a loop to render `motd.j2` to both `/etc/motd` and `/etc/issue.net`.
-. Write `inventory.txt.j2` that prints each group and its hosts, using `groups` and `{% for group, members in groups.items() %}`.
-
 == Clean up
 
 [source,shell]
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* `ansible.builtin.template` with `{{ }}`, `{# #}`, `{% for %}`, `{% if %}`, and `loop.index`.
-* `ansible_managed`, a project `ansible.cfg`, and the replacement for a deprecated setting.
-* Facts, `groups`, and `hostvars` inside templates.
-* Filters (`upper`, `join`, `default`, `title`, `to_nice_yaml`) and whitespace control.
-* `--check --diff` previews and `validate` before installing.

@@ -1,5 +1,4 @@
 = Lab 21: Plugins: Lookups and Custom Tests
-:toc:
 :icons: font
 
 Plugins are Python code that runs on the control node and extends Ansible. In this lab you call lookup plugins with `lookup` and `query`, read remote files the right way with `slurp`, handle lookup errors, write your own test plugin, and combine a lookup with `delegate_to` to create users with hashed passwords.
@@ -384,13 +383,6 @@ Both tasks report `changed` again. `password_hash` adds a random salt, so every 
 
 WARNING: The password files are secrets in plain text on disk. Protect them (mode `0600`) and prefer Ansible Vault (Lab 17) for anything you commit to Git.
 
-== Challenge
-
-. Add a second user to `user_list` (`missy`, uid 2002) and run the playbook. How many password files exist now?
-. Add a test `red` to `test_plugins/blue.py` (accept `red`, `#ff0000`, `#f00`) and an assert that uses it.
-. Use the `ansible.builtin.fileglob` lookup with `query` to print every `*.yml` file in `~/lab21`.
-. Use `slurp` to read `/etc/os-release` from `node2` and print only the `PRETTY_NAME` line (hint: `b64decode`, `split('\n')`, `select('match', ...)`).
-
 == Clean up
 
 .cleanup.yml
@@ -414,11 +406,3 @@ WARNING: The password files are secrets in plain text on disk. Protect them (mod
 ansible-playbook cleanup.yml
 rm -f password-*
 ----
-
-== What you practiced
-
-* `lookup` and `query` with the `file`, `template`, `pipe`, `lines`, and `fileglob` lookups.
-* Reading remote files with `slurp` and `b64decode`.
-* Controlling lookup failures with `errors=ignore|warn|strict`.
-* Writing a custom test plugin in `test_plugins/`.
-* `delegate_to: localhost`, `run_once`, and why random salts break idempotence.

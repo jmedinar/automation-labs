@@ -1,5 +1,4 @@
 = Lab 9: Playbook Structure and Validation
-:toc:
 :icons: font
 
 This lab turns a shell script into a playbook twice: first the naive way, then "the Ansible way".
@@ -455,13 +454,6 @@ RUNNING HANDLER [Say Hi] *******************************************************
 .Question
 The role and the tasks both notify `Say Hi`, but the handler runs only once between them. Why?
 
-== Challenge
-
-. Introduce a lint error in `multiple-plays.yml` (for example remove the `mode:` of a `file` task, or use `debug:` without the FQCN), run `ansible-lint`, read the rule name, and fix it.
-. Change `debug: msg:` in "Report the result" to `debug: var: inventory_hostname`. What is the difference between `var` and `msg`?
-. Add `check_mode: true` to "Write the home page", change its content, and run the playbook normally. What happens to that task?
-. Make `apache-setup-enhanced.yml` run on node3 only, with `--check --diff`, and count the changed tasks before running it for real.
-
 == Clean up
 
 The playbooks replaced Apache's configuration and created directories under `/srv`. Start with
@@ -471,12 +463,3 @@ clean nodes:
 ----
 nodectl reset
 ----
-
-== What you practiced
-
-* Script, command-based playbook and module-based playbook side by side
-* Naming plays and tasks; play variables versus `set_fact` in names
-* `-v` to `-vvvv`
-* Several plays in one file and the order of operations within a play
-* `--syntax-check`, `--list-hosts`, `--list-tasks`, `--list-tags`, `--check`, `--diff`, `ansible-lint`
-* `--tags`, `--start-at-task`, `--step` and `check_mode`

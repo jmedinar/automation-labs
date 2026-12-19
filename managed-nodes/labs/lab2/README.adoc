@@ -1,5 +1,4 @@
 = Lab 2: Ansible Connectivity
-:toc:
 :icons: font
 
 Ansible logs in to managed nodes with SSH, the same way you do. Every other lab node already trusts your lab key, but `server1` in this lab does not. You create a key pair and install the public key on the node in two ways: with `ssh-copy-id` and by hand. Then you point Ansible at the key, and finally let Ansible install a key for you.
@@ -20,25 +19,16 @@ Ansible logs in to managed nodes with SSH, the same way you do. Every other lab 
 
 [source,shell]
 ----
-nodectl start lab2
-nodectl status
-mkdir -p ~/lab2 && cd ~/lab2
+$ nodectl start lab2
+$ mkdir -p ~/lab2 && cd ~/lab2
 ----
 
 `server1` (10.8.0.31) is a fresh server. The account `student` exists with the password `student`, but no key is authorized. Ansible cannot log in yet:
 
 [source,shell]
 ----
-ansible-inventory --graph
-ansible managed -m ansible.builtin.ping
-----
-
-[source,text]
-----
-server1 | UNREACHABLE! => {
-    "msg": "... student@10.8.0.31: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).",
-    "unreachable": true
-}
+$ ansible-inventory --graph
+$ ansible managed -m ansible.builtin.ping
 ----
 
 `UNREACHABLE` means Ansible never got as far as running the module (book 3.12). The SSH login failed.
@@ -49,7 +39,7 @@ Log in by hand first. The first connection to a new host asks you to confirm its
 
 [source,shell]
 ----
-ssh student@server1
+$ ssh student@server1
 ----
 
 [source,text]
@@ -64,10 +54,10 @@ Type `yes`, then the password `student`. Look around, then leave:
 
 [source,shell]
 ----
-hostname
-ls -la ~/.ssh
-sudo -n true && echo "passwordless sudo works"
-exit
+$ hostname
+$ ls -la ~/.ssh
+$ sudo -n true && echo "passwordless sudo works"
+$ exit
 ----
 
 .Check your work
@@ -80,16 +70,9 @@ Create a key that is used only for this lab. `-N ""` sets an empty passphrase, s
 
 [source,shell]
 ----
-ssh-keygen -t ed25519 -f ~/.ssh/lab2_ed25519 -C "lab2" -N ""
-ls -l ~/.ssh/lab2_ed25519*
-cat ~/.ssh/lab2_ed25519.pub
-----
-
-[source,text]
-----
--rw-------. 1 student student 399 ... /home/student/.ssh/lab2_ed25519
--rw-r--r--. 1 student student  90 ... /home/student/.ssh/lab2_ed25519.pub
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... lab2
+$ ssh-keygen -t ed25519 -f ~/.ssh/lab2_ed25519 -C "lab2" -N ""
+$ ls -l ~/.ssh/lab2_ed25519*
+$ cat ~/.ssh/lab2_ed25519.pub
 ----
 
 The private key (`lab2_ed25519`) never leaves the control node, and only you can read it (mode 600). The public key (`.pub`) is the one you copy to servers.
@@ -100,22 +83,15 @@ The private key (`lab2_ed25519`) never leaves the control node, and only you can
 
 [source,shell]
 ----
-ssh-copy-id -i ~/.ssh/lab2_ed25519.pub student@server1
-----
-
-[source,text]
-----
-Number of key(s) added: 1
-
-Now try logging into the machine, with:   "ssh 'student@server1'"
+$ ssh-copy-id -i ~/.ssh/lab2_ed25519.pub student@server1
 ----
 
 Prove that the key works by forbidding password logins for this one command:
 
 [source,shell]
 ----
-ssh -i ~/.ssh/lab2_ed25519 -o PasswordAuthentication=no student@server1 hostname
-ssh -i ~/.ssh/lab2_ed25519 student@server1 'ls -la ~/.ssh; cat ~/.ssh/authorized_keys'
+$ ssh -i ~/.ssh/lab2_ed25519 -o PasswordAuthentication=no student@server1 hostname
+$ ssh -i ~/.ssh/lab2_ed25519 student@server1 'ls -la ~/.ssh; cat ~/.ssh/authorized_keys'
 ----
 
 .Check your work
@@ -127,15 +103,15 @@ Try Ansible again:
 
 [source,shell]
 ----
-ansible managed -m ansible.builtin.ping
+$ ansible managed -m ansible.builtin.ping
 ----
 
 It still fails. Your `~/.ansible.cfg` tells Ansible to use the lab key `~/.ssh/id_ansible_ed25519`, and server1 does not trust that key. There are several ways to choose a key. The command line wins for one run:
 
 [source,shell]
 ----
-grep private_key_file ~/.ansible.cfg
-ansible managed -m ansible.builtin.ping --private-key ~/.ssh/lab2_ed25519
+$ grep private_key_file ~/.ansible.cfg
+$ ansible managed -m ansible.builtin.ping --private-key ~/.ssh/lab2_ed25519
 ----
 
 For a lasting setting, put the key in the inventory as a host or group variable. Create a project inventory:
@@ -153,17 +129,9 @@ ansible_ssh_private_key_file=~/.ssh/lab2_ed25519
 
 [source,shell]
 ----
-ansible -i inventory.ini managed -m ansible.builtin.ping
-ansible -i inventory.ini managed -m ansible.builtin.command -a whoami
-ansible -i inventory.ini managed -m ansible.builtin.command -a whoami --become
-----
-
-[source,text]
-----
-server1 | CHANGED | rc=0 >>
-student
-server1 | CHANGED | rc=0 >>
-root
+$ ansible -i inventory.ini managed -m ansible.builtin.ping
+$ ansible -i inventory.ini managed -m ansible.builtin.command -a whoami
+$ ansible -i inventory.ini managed -m ansible.builtin.command -a whoami --become
 ----
 
 .Check your work
@@ -175,8 +143,8 @@ Servers get rebuilt. Recreate server1 to simulate it. Its key is gone, and it ha
 
 [source,shell]
 ----
-nodectl reset lab2
-ssh -i ~/.ssh/lab2_ed25519 student@server1 hostname
+$ nodectl reset lab2
+$ ssh -i ~/.ssh/lab2_ed25519 student@server1 hostname
 ----
 
 [source,text]
@@ -192,8 +160,8 @@ SSH protects you from a server that pretends to be another one. Here you *know* 
 
 [source,shell]
 ----
-ssh-keygen -R server1
-ssh-keygen -R 10.8.0.31
+$ ssh-keygen -R server1
+$ ssh-keygen -R 10.8.0.31
 ----
 
 WARNING: On a real network, find out *why* a host key changed before you remove it.
@@ -204,63 +172,30 @@ WARNING: On a real network, find out *why* a host key changed before you remove 
 
 [source,shell]
 ----
-cat ~/.ssh/lab2_ed25519.pub
+$ cat ~/.ssh/lab2_ed25519.pub
 ----
 
 Log in with the password, create the directory and the file, paste the key, and set the permissions:
 
 [source,shell]
 ----
-ssh student@server1
-mkdir -p ~/.ssh
-chmod 700 ~/.ssh
-vi ~/.ssh/authorized_keys      # press i, paste the key line, press Esc, type :wq
-chmod 600 ~/.ssh/authorized_keys
-exit
+$ ssh student@server1
+$ mkdir -p ~/.ssh
+$ chmod 700 ~/.ssh
+$ vi ~/.ssh/authorized_keys
+# press i, paste the key line, press Esc, press shift+z+z to save and exit
+$ chmod 600 ~/.ssh/authorized_keys
+$ exit
 ----
 
 Test it:
 
 [source,shell]
 ----
-ssh -i ~/.ssh/lab2_ed25519 -o PasswordAuthentication=no student@server1 hostname
+$ ssh -i ~/.ssh/lab2_ed25519 -o PasswordAuthentication=no student@server1 hostname
 ----
 
-The same steps fit on one line, without an editor. Your public key travels through the SSH connection:
-
-[source,shell]
-----
-cat ~/.ssh/lab2_ed25519.pub | ssh student@server1 \
-  'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
-----
-
-.Question
-You ran both methods, so the key is now in `authorized_keys` twice. Does that break anything? Remove the duplicate line (`vi`, or `sort -u`) and keep the file clean.
-
-== Exercise 7: Break the permissions
-
-sshd ignores an `authorized_keys` file that other users could change (the `StrictModes` setting). Break it on purpose, and read what the client tells you:
-
-[source,shell]
-----
-ssh -i ~/.ssh/lab2_ed25519 student@server1 'chmod 666 ~/.ssh/authorized_keys'
-ssh -v -i ~/.ssh/lab2_ed25519 -o PasswordAuthentication=no student@server1 hostname 2>&1 | grep -E 'Offering|Authentications|denied'
-----
-
-[source,text]
-----
-debug1: Offering public key: /home/student/.ssh/lab2_ed25519 ED25519 ... explicit
-debug1: Authentications that can continue: publickey,gssapi-keyex,gssapi-with-mic,password
-student@10.8.0.31: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
-----
-
-The key was offered and refused. Fix the file with the password, since the key no longer works:
-
-[source,shell]
-----
-ssh student@server1 'chmod 600 ~/.ssh/authorized_keys'
-ssh -i ~/.ssh/lab2_ed25519 -o PasswordAuthentication=no student@server1 hostname
-----
+WARNING: sshd ignores an `authorized_keys` file that other users could change (the `StrictModes` setting). If the mode is incorrect (not 600), the key will be refused.
 
 TIP: `ssh -v` (up to `-vvv`) is the first tool for every connection problem. Ansible passes the same verbosity to SSH with `ansible -vvvv`.
 
@@ -270,53 +205,39 @@ With dozens of servers, you bootstrap keys with Ansible itself. It connects with
 
 [source,shell]
 ----
-nodectl reset lab2
-ssh-keygen -R server1; ssh-keygen -R 10.8.0.31
+$ nodectl reset lab2
+$ ssh-keygen -R server1
+$ ssh-keygen -R 10.8.0.31
 ----
 
-Without a key, ask for the password. Name the lab key `id_ansible_ed25519` here on purpose: after this step, server1 works with the default `~/.ansible.cfg` like every other lab node:
+Without a key, ask for the password ansible still works. But it will ask for the password every time.
 
 [source,shell]
 ----
-ansible managed -k -m ansible.builtin.ping
-ansible managed -k -m ansible.posix.authorized_key \
-  -a "user=student state=present key='{{ lookup(\"ansible.builtin.file\", \"~/.ssh/id_ansible_ed25519.pub\") }}'"
-ansible managed -m ansible.builtin.ping
+$ ansible managed -k -m ansible.builtin.ping
 ----
 
-[source,text]
+Configure the key using the `authorized_key` module, then run the ping command.
+
+[source,shell]
 ----
-SSH password:
-server1 | SUCCESS => { ... "ping": "pong" }
-SSH password:
-server1 | CHANGED => { ... "key": "ssh-ed25519 AAAA... ansible-lab", ... }
-server1 | SUCCESS => { ... "ping": "pong" }
+$ ansible managed -k -m ansible.posix.authorized_key \
+  -a "user=student state=present key='{{ lookup(\"ansible.builtin.file\", \"~/.ssh/id_ansible_ed25519.pub\") }}'"
+
+$ ansible managed -m ansible.builtin.ping
 ----
 
 Run the `authorized_key` command once more. It reports `SUCCESS` with `"changed": false`, because the key is already there. That is desired state (book 3.12), while `cat >> authorized_keys` in Exercise 6 added a duplicate every time.
 
 NOTE: The `lookup` runs on the control node and reads your local public key file. Lookups are covered in Lab 13.
 
-== Challenge
-
-. Add a `Host server1` block to `~/.ssh/config` with `User student` and `IdentityFile ~/.ssh/lab2_ed25519`, so that `ssh server1` works without options.
-. Create a key *with* a passphrase, install it, and use `ssh-agent` and `ssh-add` so Ansible can use it without asking every time.
-. Remove the lab2 key from server1 with `ansible.posix.authorized_key` and `state=absent`, using `--private-key` with the key you are removing. What happens on the next run?
-
 == Clean up
 
 [source,shell]
 ----
-nodectl destroy lab2
-ssh-keygen -R server1; ssh-keygen -R 10.8.0.31
+$ nodectl destroy lab2
+$ ssh-keygen -R server1
+$ ssh-keygen -R 10.8.0.31
 ----
 
 Keep `~/.ssh/lab2_ed25519` if you want to do the challenges later. Never delete `~/.ssh/id_ansible_ed25519`: every other lab node trusts it.
-
-== What you practiced
-
-* Creating an SSH key pair with `ssh-keygen`.
-* Installing a public key with `ssh-copy-id`, by hand, and with `ansible.posix.authorized_key`.
-* Reading SSH errors: host key verification, permission denied, `ssh -v`.
-* Choosing the key Ansible uses: `--private-key`, `ansible_ssh_private_key_file`, `private_key_file`.
-* Separating login (`ansible_user`) from privilege escalation (`--become`).

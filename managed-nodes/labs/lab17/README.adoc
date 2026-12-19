@@ -1,5 +1,4 @@
 = Lab 17: Secrets with Ansible Vault
-:toc:
 :icons: font
 
 Passwords and tokens must not sit in plain YAML in a Git repository. Ansible Vault encrypts whole files or single values with a password you control, and decrypts them only while a playbook runs. In this lab you create, read, change, and use vaulted content, and create a real user on the nodes from a vaulted password.
@@ -294,13 +293,6 @@ secret-plain.yml
 
 Question: which of your files are safe to commit, and which are not?
 
-== Challenge
-
-. Add `ansible_become_password` for the `managed` group to `group_vars/managed/vault.yml` (the nodes do not need it, but practice the pattern) and confirm with `ansible-inventory --graph --vars --vault-password-file=vault-pass` that the value is loaded.
-. Write a playbook that uses `vars_prompt` with `private: true` to ask for a password and creates a second user with it.
-. Rekey `vars/secret.yml` and `group_vars/managed/vault.yml` to a new password in a single command.
-. Remove the fixed salt from `create-user.yml`, run it twice, and explain why it now always reports `changed`.
-
 == Clean up
 
 [source,shell]
@@ -309,11 +301,3 @@ nodectl reset
 ----
 
 Keep `~/lab17` if you want, but delete the password files when you no longer need them.
-
-== What you practiced
-
-* `ansible-vault create`, `view`, `edit`, `encrypt`, `decrypt --output`, and `rekey`.
-* `--ask-vault-pass`, `--vault-password-file`, `ANSIBLE_VAULT_PASSWORD_FILE`, and `--vault-id`.
-* A vaulted `vars_files` entry and `password_hash` to create a real account.
-* `encrypt_string`, vaulted `group_vars`, and the `vault_` prefix convention.
-* `no_log: true` and keeping password files out of Git.

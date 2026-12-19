@@ -1,0 +1,135 @@
+# Description: Inventories: 13 mixed-distribution nodes, you write the inventory
+#
+# Each lab directory holds a compose.yml (the containers) and usually an
+# inventory.ini (what students point Ansible at). nodectl reads the node names
+# and addresses for /etc/hosts from container_name and ipv4_address below, so
+# keep the inventory's ansible_host values equal to the ipv4_address values.
+#
+
+x-podman:
+  in_pod: false
+
+services:
+  dev-frontend:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: usw1-prod-core-lb01-a9f2.cuackbrain.corp.internal
+    hostname: usw1-prod-core-lb01-a9f2.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.41
+
+  dev-backend:
+    image: localhost/lab-node-fedora:latest
+    container_name: usw1-prod-app-web01-b4c8.cuackbrain.corp.internal
+    hostname: usw1-prod-app-web01-b4c8.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.42
+
+  dev-database:
+    image: localhost/lab-node-centos:latest
+    container_name: usw1-prod-app-web02-d7e1.cuackbrain.corp.internal
+    hostname: usw1-prod-app-web02-d7e1.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.43
+
+  qa-frontend:
+    image: localhost/lab-node-fedora:latest
+    container_name: usw1-prod-data-db01-f3a9.cuackbrain.corp.internal
+    hostname: usw1-prod-data-db01-f3a9.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.44
+
+  qa-backend:
+    image: localhost/lab-node-opensuse:latest
+    container_name: usw1-stg-app-web01-c2b5.cuackbrain.corp.internal
+    hostname: usw1-stg-app-web01-c2b5.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.45
+
+  qa-database:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: use2-prod-core-dns01-e8d4.cuackbrain.corp.internal
+    hostname: use2-prod-core-dns01-e8d4.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.46
+
+  stage-frontend:
+    image: localhost/lab-node-opensuse:latest
+    container_name: use2-prod-app-api01-g1h6.cuackbrain.corp.internal
+    hostname: use2-prod-app-api01-g1h6.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.47
+
+  stage-backend:
+    image: localhost/lab-node-centos:latest
+    container_name: use2-prod-app-api02-j5k3.cuackbrain.corp.internal
+    hostname: use2-prod-app-api02-j5k3.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.48
+
+  stage-database:
+    image: localhost/lab-node-fedora:latest
+    container_name: use2-dev-app-web01-m9n2.cuackbrain.corp.internal
+    hostname: use2-dev-app-web01-m9n2.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.49
+
+  prod-frontend:
+    image: localhost/lab-node-centos:latest
+    container_name: use2-dev-data-db01-p4q7.cuackbrain.corp.internal
+    hostname: use2-dev-data-db01-p4q7.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.50
+
+  prod-backend:
+    image: localhost/lab-node-ubuntu:latest
+    container_name: euc1-prod-app-web01-r6s1.cuackbrain.corp.internal
+    hostname: euc1-prod-app-web01-r6s1.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.51
+
+  prod-database:
+    image: localhost/lab-node-opensuse:latest
+    container_name: euc1-stg-data-cache01-t8v5.cuackbrain.corp.internal
+    hostname: euc1-stg-data-cache01-t8v5.cuackbrain.corp.internal
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    networks:
+      labnet:
+        ipv4_address: 10.8.0.52
+
+networks:
+  labnet:
+    external: true

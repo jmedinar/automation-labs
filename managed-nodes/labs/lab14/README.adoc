@@ -1,5 +1,4 @@
 = Lab 14: Facts
-:toc:
 :icons: font
 
 Facts are what Ansible discovers about a managed node: distribution, package manager, addresses,
@@ -393,15 +392,6 @@ ansible-playbook report.yml
     "msg": "opensuse: openSUSE Leap 16.0 (Suse, zypper)"
 ----
 
-== Challenge
-
-. Add the IPv4 address and the number of mounted filesystems (`ansible_facts['mounts'] | length`)
-  to the report.
-. Write `/etc/ansible/facts.d/role.fact` with a different `role` value per node (use a host variable
-  in the inventory or `-e`), then print each node's role from `ansible_local`.
-. Gather only the `network` subset (`gather_subset: ['!all', '!min', 'network']`) and print the
-  interfaces of each node.
-
 == Clean up
 
 You created files in `/etc/ansible/facts.d/` on every node. Starting another lab deletes the
@@ -411,11 +401,3 @@ You created files in `/etc/ansible/facts.d/` on every node. Starting another lab
 ----
 nodectl start general
 ----
-
-== What you practiced
-
-* `gather_facts` and the `setup` module discover facts; `filter` and `gather_subset` keep them small.
-* `ansible_facts['os_family']`, `['distribution']`, and `['pkg_mgr']` tell the distributions apart.
-* `hostvars[host]['ansible_facts']` reads facts of another host, if that host was in the run.
-* Custom facts in `/etc/ansible/facts.d/*.fact` (INI, JSON, or executable) appear under `ansible_local`.
-* `set_fact` stores a computed value on each host for the rest of the run.

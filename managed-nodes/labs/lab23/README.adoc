@@ -1,5 +1,4 @@
 = Lab 23: Performance
-:toc:
 :icons: font
 
 Ansible works on several hosts at once, and many small settings decide how fast a run finishes and how many hosts it touches at the same time. In this lab you measure: you time playbooks with different forks, strategies, batches, connection settings, and fact gathering, and you profile tasks with callback plugins.
@@ -510,13 +509,6 @@ When a play needs only a few facts, gather a subset instead of everything:
       - network
 ----
 
-== Challenge
-
-. Run `sleep.yml` with `forks = 2` and `serial: 1` in the play. Which setting wins, and why?
-. Rewrite `many.yml` so the `stat` loop becomes a single task (hint: `ansible.builtin.find` or a `command` with all paths) and compare `profile_tasks` output.
-. Make `facts.yml` stop gathering facts (`gather_facts: false`) but still print the distribution by gathering only the `distribution` subset.
-. Combine `serial: 2`, a handler, and `--tags` in one playbook: which handlers run when you skip the task that notifies them?
-
 == Clean up
 
 [source,shell]
@@ -525,12 +517,3 @@ rm -rf /tmp/ansible_fact_cache
 ----
 
 Nothing was changed on the managed nodes.
-
-== What you practiced
-
-* `forks`, `-f`, and the `linear` and `free` strategies.
-* `serial` (number, percentage, list) and `max_fail_percentage`.
-* `throttle`, `run_once`, `delegate_to`, and `delegate_facts`.
-* `async`, `poll: 0`, and `async_status` with `until`, `retries`, and `delay`.
-* Pipelining and ControlPersist through `ssh_args`.
-* `order`, tags (`always`, `never`, `untagged`), fact caching, and profiling callbacks.

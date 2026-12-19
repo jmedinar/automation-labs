@@ -1,5 +1,4 @@
 = Lab 12: Variables and Precedence
-:toc:
 :icons: font
 
 Variables make one playbook fit many hosts. In this lab you use simple values, lists, and
@@ -505,23 +504,6 @@ working.
 Compare your rounds with the precedence list in book 9.4. Which sources apply only to one task, and
 which stay on the host for the rest of the run?
 
-== Challenge
-
-. Change the play in `practice/playbook.yml` to `hosts: web`. Which message does serverB show in
-  round 4, and why?
-. Add `my_var` to the `[web]` group in a `[web:vars]` section of `inventory/hosts`. Where does it fit
-  in the order?
-. In `project/`, add `group_vars/all.yml` with `app_role: unknown` and a fifth host in no group.
-  What does that host print?
-
 == Clean up
 
 Nothing changed on the nodes. Your files stay in `~/lab12`.
-
-== What you practiced
-
-* `{{ }}` reads variables, list items, and dictionary keys; filters such as `upper`, `length`, and `default` change them.
-* Inventory variables live on host lines, in `[group:vars]`, and in `group_vars/` and `host_vars/`; host values beat group values.
-* `hostvars` reads another host's variables; magic variables describe the inventory and the run.
-* Play `vars`, `vars_files`, `vars_prompt`, and `-e` (key=value, JSON, `@file`) set values for a run.
-* Extra variables always win; role defaults are the easiest to override.
