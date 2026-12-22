@@ -1,8 +1,7 @@
 = Lab 9: Playbook Structure and Validation
 :icons: font
 
-This lab turns a shell script into a playbook twice: first the naive way, then "the Ansible way".
-Then you look at how plays are structured (names, multiple plays, the order of operations) and
+This lab turns a shell script into a playbook twice: first the naive way, then "the Ansible way". Then you look at how plays are structured (names, multiple plays, the order of operations) and
 at every tool that checks a playbook before it changes a node.
 
 *Book:* Chapter 8. Playbooks (introduction, 8.1, 8.4) and Appendix B +
@@ -24,31 +23,47 @@ This lab uses the nodes of the `general` lab. It has no nodes of its own.
 
 [source,shell]
 ----
-nodectl start general
-nodectl status
-mkdir -p ~/lab9 && cd ~/lab9
-ansible managed -m ansible.builtin.ping
+$ nodectl start general
+$ mkdir -p ~/lab9 && cd ~/lab9
 ----
 
-== Exercise 1: From a script to a playbook
+== Exercise 1: The classic shell script
 
-The book starts from this script. You do not need to run it; read what it does.
+Create the following shell script:
 
 .apache-setup.sh
 [source,shell]
 ----
 #!/usr/bin/env bash
+
 # Installing Apache
 dnf install -yqq httpd httpd-devel
+
 # Copying Apache Configuration
 cp httpd.conf /etc/httpd/conf/httpd.conf
+
 # Copying Vhost Configuration
 cp httpd-vhost.conf /etc/httpd/conf/httpd-vhost.conf
+
 # Enabling and starting the service
 systemctl enable --now httpd.service
 ----
 
-The script copies two configuration files. Type them from Appendix B, next to your playbooks:
+Since the script is also copying configuration files, create the following files:
+
+.httpd-vhost.conf
+[source,text]
+----
+# Lab sample virtual host. The playbook copies it to /etc/httpd/conf/httpd-vhost.conf.
+<VirtualHost *:80>
+    ServerName www.example.com
+    ServerAlias example.com
+    DocumentRoot "/var/www/html"
+
+    ErrorLog "logs/example-error.log"
+    CustomLog "logs/example-access.log" combined
+</VirtualHost>
+----
 
 .httpd.conf
 [source,text]
@@ -79,19 +94,14 @@ CustomLog "logs/access_log" combined
 Include conf/httpd-vhost.conf
 ----
 
-.httpd-vhost.conf
-[source,text]
-----
-# Lab sample virtual host. The playbook copies it to /etc/httpd/conf/httpd-vhost.conf.
-<VirtualHost *:80>
-    ServerName www.example.com
-    ServerAlias example.com
-    DocumentRoot "/var/www/html"
+Answer the following questions:
 
-    ErrorLog "logs/example-error.log"
-    CustomLog "logs/example-access.log" combined
-</VirtualHost>
-----
+. What does the script do?
+. What would you need to do to run the script on a node?
+. How would you run the script in multiple nodes?
+. If the changes performed by the script were already applied to the node, what will happen?
+
+== Exercise 2: From a script to a playbook
 
 The first playbook translates each script line into a `command` task:
 
@@ -118,20 +128,23 @@ The first playbook translates each script line into a `command` task:
 
 [source,shell]
 ----
-ansible-playbook apache-setup.yml --limit node1
+$ ansible-playbook apache-setup.yml --limit node1
 ----
 
-[source,text]
+Apache is installed but the configuration files copy failed because the files do not exist on the node. We are still obligated to copy them to the node and because of the failure the playbook stopped and the service was not started.
+
+Run the playbook again:
+
+[source,shell]
 ----
-changed: [node1]
-fatal: [node1]: FAILED! => {"changed": true, "cmd": ["cp", "httpd.conf", "/etc/httpd/conf/httpd.conf"], ... "rc": 1 ...
+$ ansible-playbook apache-setup.yml --limit node1
 ----
 
-Two lessons: the `dnf` task reports `changed` even though nothing new is installed on a second run,
-and `cp` fails because it runs *on the node*, where `httpd.conf` does not exist. A command does
-not know about the control node or about desired state.
+Because apache is already installed there is nothing to install but the playbook still reports `changed=1` because we are using the `command` module and ansible cannot know if the command was successful or not.
 
-Now the enhanced version, using modules. `copy` reads the source file on the control node.
+== Exercise 3: From simple to enhanced playbook using modules
+
+Now the enhanced version, using the `copy` module to read the source file from the control node.
 
 .apache-setup-enhanced.yml
 [source,yaml]
@@ -161,140 +174,74 @@ Now the enhanced version, using modules. `copy` reads the source file on the con
         - src: httpd-vhost.conf
           dest: /etc/httpd/conf/httpd-vhost.conf
 
-    - name: Enable and start the service
+    - name: Enable the service
       ansible.builtin.service:
         name: httpd
-        state: started
+        state: stopped
         enabled: true
 ----
 
-NOTE: The book loops with `with_items:`. `loop:` is the current keyword and does the same here;
-loops are covered in Lab 16.
+[source,shell]
+----
+$ ansible-playbook apache-setup-enhanced.yml --limit node1
+----
+
+Apache is installed and the configuration files are copied and the service is enabled.
+
+Run the playbook again:
 
 [source,shell]
 ----
-ansible-playbook apache-setup-enhanced.yml --limit node1
-ansible-playbook apache-setup-enhanced.yml --limit node1
-ansible node1 -b -a "httpd -t"
+$ ansible-playbook apache-setup-enhanced.yml --limit node1
 ----
 
-The second run reports `changed=0`, and `httpd -t` prints `Syntax OK`.
+The second run reports `changed=0`, nothing is changed because we have achieved idempotency in all tasks.
 
-== Exercise 2: Validate before you run
-
-Check a playbook before it touches the nodes (book 8.4). Run each command on the enhanced playbook:
+Finally, verify the httpd service status:
 
 [source,shell]
 ----
-ansible-playbook apache-setup-enhanced.yml --syntax-check
-ansible-playbook apache-setup-enhanced.yml --list-hosts
-ansible-playbook apache-setup-enhanced.yml --list-tasks
-ansible-playbook apache-setup-enhanced.yml --check --diff --limit node2
+$ ssh node1 systemctl is-enabled httpd
 ----
 
-`--check` connects and predicts the changes without making them; `--diff` adds the file
-differences (lines starting with `+` are added). On node2 the check ends with:
+== Exercise 4: Validate before you run
 
-[source,text]
-----
-fatal: [node2]: FAILED! => {"changed": false, "msg": "Could not find the requested service httpd: host"}
-----
-
-In check mode the `dnf` task only _predicted_ the installation, so there is no httpd service yet
-for the last task to inspect. Check mode is a prediction, not a guarantee. Run the same check on
-node1, where Apache is installed: now every task passes and `--diff` shows the file differences.
-
-Then lint both playbooks:
+Check a playbook before it touches the nodes. Run each command on the enhanced playbook:
 
 [source,shell]
 ----
-ansible-lint apache-setup-enhanced.yml
-ansible-lint apache-setup.yml
+$ ansible-playbook apache-setup-enhanced.yml --syntax-check
+$ ansible-playbook apache-setup-enhanced.yml --list-hosts
+$ ansible-playbook apache-setup-enhanced.yml --list-tasks
+$ ansible-playbook apache-setup-enhanced.yml --check --diff --limit node2
 ----
 
-[source,text]
-----
-command-instead-of-module: dnf used in place of dnf module
-fqcn[action-core]: Use FQCN for builtin module actions (command).
-no-changed-when: Commands should not change things if nothing needs doing.
-...
-Failed: 9 failure(s), 0 warning(s) in 1 files processed of 1 encountered.
-----
+`--check` connects and predicts the changes without making them; `--diff` adds the file differences (lines starting with `+` are added). On node2 the check ends with:
 
-The enhanced playbook passes; the command playbook collects nine findings. The text before the
-colon is the rule name; `ansible-lint -L` lists every rule with a short description.
-
-== Exercise 3: Names, and variables in names
-
-Names document the play and appear in the output; `--start-at-task` and handlers use them. Make
-them unique, capitalized, and start them with a verb (book 8.1.2). Variables in names are resolved
-only when they are known at that moment. Type the book's example:
-
-.play_variables.yml
-[source,yaml]
-----
----
-- name: First play with a {{ global_variable }}
-  hosts: localhost
-  gather_facts: false
-  vars:
-    global_variable: "Yabadabadoo"
-  tasks:
-    - name: Set a local variable
-      ansible.builtin.set_fact:
-        local_variable: "I am Batman"
-
-    - name: Task with {{ local_variable }}
-      ansible.builtin.debug:
-        msg: "I am OK"
-
-- name: Second play with a {{ global_variable }}
-  hosts: localhost
-  gather_facts: false
-  tasks:
-    - name: Second task with {{ local_variable }}
-      ansible.builtin.debug:
-        msg: "I am gathering facts"
-----
+Then lint the playbook:
 
 [source,shell]
 ----
-ansible-playbook play_variables.yml -c local | grep -E 'PLAY |TASK |ERROR'
+$ ansible-lint apache-setup-enhanced.yml
 ----
 
-[source,text]
-----
-PLAY [First play with a Yabadabadoo] *******************************************
-TASK [Set a local variable] ****************************************************
-TASK [Task with I am Batman] ***************************************************
-[ERROR]: Error processing keyword 'name': 'global_variable' is undefined
-----
+TIP: Names document the play and appear in the output; Make them unique, capitalized, and start them with a verb. Variables in names are resolved only when they are known at that moment. Type the book's example:
 
-`vars:` belong to the play that defines them, so the second play cannot see `global_variable`.
-Recent ansible-core versions stop with an error here instead of printing the braces as the book
-shows. Add `vars:` with `global_variable: "Scooby Doo"` to the second play and run again.
-
-.Question
-The second play's task name now shows `I am Batman`. Why does `local_variable` survive into the
-second play when `global_variable` did not? (Hint: `set_fact` stores the value on the host.)
-
-== Exercise 4: Verbosity
+== Exercise 5: Verbosity and debugging
 
 [source,shell]
 ----
-ansible-playbook apache-setup-enhanced.yml --limit node1 -v
-ansible-playbook apache-setup-enhanced.yml --limit node1 -vv
-ansible-playbook apache-setup-enhanced.yml --limit node1 -vvv | grep ESTABLISH
+$ ansible-playbook apache-setup-enhanced.yml --limit node1 -v
+$ ansible-playbook apache-setup-enhanced.yml --limit node1 -vv
+$ ansible-playbook apache-setup-enhanced.yml --limit node1 -vvv
+$ ansible-playbook apache-setup-enhanced.yml --limit node1 -vvvv
 ----
 
-`-v` shows each task's result, `-vv` adds the task configuration, `-vvv` the connections and
-`-vvvv` the connection plugin details (book 8.1.3). The first line of `-v` output also names the
-configuration file in use.
+`-v` shows each task's result, `-vv` adds the task configuration, `-vvv` the connections, state changes and `-vvvv` the connection plugin details.
 
-== Exercise 5: Several plays in one file, tags and check_mode
+== Exercise 6: Multiple plays in one file
 
-Each play has its own hosts and variables, and Ansible finishes one play on all its hosts before
-starting the next (book 8.1.4). Type this file:
+Each play has its own hosts and variables. Ansible finishes one play on all its hosts before starting the next. Type this file:
 
 .multiple-plays.yml
 [source,yaml]
@@ -309,14 +256,12 @@ starting the next (book 8.1.4). Type this file:
         path: /srv/web
         state: directory
         mode: "0755"
-      tags: web
 
     - name: Write the home page
       ansible.builtin.copy:
         content: "Hello from {{ inventory_hostname }}\n"
         dest: /srv/web/index.html
         mode: "0644"
-      tags: web
 
 - name: Configure the database servers
   hosts: node2,node3
@@ -327,7 +272,6 @@ starting the next (book 8.1.4). Type this file:
         path: /srv/data
         state: directory
         mode: "0700"
-      tags: db
 
     - name: Report the result
       ansible.builtin.debug:
@@ -341,125 +285,124 @@ starting the next (book 8.1.4). Type this file:
       check_mode: false
 ----
 
-List and check before running:
+Check the hosts that will be affected by each play before running:
 
 [source,shell]
 ----
-ansible-playbook multiple-plays.yml --list-hosts
-ansible-playbook multiple-plays.yml --list-tasks
-ansible-playbook multiple-plays.yml --list-tags
-ansible-playbook multiple-plays.yml --check --diff
+$ ansible-playbook multiple-plays.yml --list-hosts
 ----
 
-[source,text]
+List the tasks that will be executed by each play before running:
+
+[source,shell]
 ----
-TASK [Always touch the marker file] ********************************************
-[ERROR]: Task failed: Module failed: Error, could not touch target: [Errno 2] No such file or directory: b'/srv/data/marker'
+$ ansible-playbook multiple-plays.yml --list-tasks
 ----
 
-`check_mode: false` forces that task to run for real even in check mode, but the directory it
-needs was only *pretended* by the previous task. Check mode is a prediction, not a guarantee.
+Check the changes that will be made by each task before running:
+
+[source,shell]
+----
+$ ansible-playbook multiple-plays.yml --check --diff
+----
+
+NOTE: [ERROR]: Task failed: Module failed: Error, could not touch target: [Errno 2] No such file or directory: b'/srv/data/marker' is expected.
+----
+
+`check_mode: false` forces that task to run for real even in check mode, but the directory it needs was only *pretended* by the previous task. Check mode is a prediction, not a guarantee.
 
 Now run for real, then use the run controls:
 
 [source,shell]
 ----
-ansible-playbook multiple-plays.yml
-ansible-playbook multiple-plays.yml --tags web
-ansible-playbook multiple-plays.yml --start-at-task "Report the result"
-ansible-playbook multiple-plays.yml --step
+$ ansible-playbook multiple-plays.yml
 ----
 
-`--tags web` runs only the tagged tasks; `--start-at-task` skips every task before the named one;
-`--step` asks before each task (answer `y`, `n`, or `c` to continue without asking).
+== Exercise 7: Tags and start-at-task
 
-== Exercise 6: The order of operations within a play
+`--tags` runs only the tagged tasks; `--start-at-task` skips every task before the named one; `--step` asks before each task (answer `y`, `n`, or `c` to continue without asking).
 
-Ansible runs the sections of a play in a fixed order, no matter how they appear in the file
-(book 8.1.5): variables, facts, `pre_tasks`, roles, `tasks`, `post_tasks`, with handlers after
-each section. First type the `simple` role from Appendix B.2:
+Modify the `multiple-plays.yml` playbook to add tags to the tasks, for example to the `Create the web content directory` task:
 
-[source,shell]
-----
-mkdir -p roles/simple/tasks
-----
-
-.roles/simple/tasks/main.yml
+.multiple-plays.yml
 [source,yaml]
 ----
 ---
-- name: Task in simple role
-  ansible.builtin.debug:
-    msg: "running a task in the simple role, {{ simple_my_var }}"
-  changed_when: true
-----
-
-This playbook lists the sections in a scrambled order on purpose:
-
-.order-of-operations.yml
-[source,yaml]
-----
----
-- name: Order of operations within a play
-  hosts: localhost
-  connection: local
-  gather_facts: true
-  handlers:
-    - name: Say Hi
-      ansible.builtin.debug:
-        msg: "Hi"
-  post_tasks:
-    - name: Post-task
-      ansible.builtin.debug:
-        msg: "running a post task"
-      changed_when: true
-      notify: Say Hi
+- name: Configure the web server
+  hosts: node1
+  become: true
+  tags: play1
   tasks:
-    - name: Task
-      ansible.builtin.debug:
-        msg: "running a task"
-      changed_when: true
-      notify: Say Hi
-  roles:
-    - role: simple
-      vars:
-        simple_my_var: "Groovy"
-  pre_tasks:
-    - name: Pre-task
-      ansible.builtin.debug:
-        msg: "running a pre task, {{ my_var }}"
-      changed_when: true
-      notify: Say Hi
-  vars:
-    my_var: "Cool beans"
+    - name: Create the web content directory
+      ansible.builtin.file:
+        path: /srv/web
+        state: directory
+        mode: "0755"
+      tags: web
 ----
+
+- Add the tag `play1` to the first play (as shown in the example).
+- Add the tag `play2` to the second play.
+- Add the tag `web` to the `Create the web content directory` task (as shown in the example).
+- Add the tag `web` to the `Write the home page` task.
+- Add the tag `db` to the `Create the data directory` task.
+
+The rest of the tasks should not have any tags.
+
+List the tags in the playbook:
 
 [source,shell]
 ----
-ansible-playbook order-of-operations.yml | grep -E 'TASK|HANDLER'
+$ ansible-playbook multiple-plays.yml --list-tags
 ----
 
-[source,text]
+The output should look like this:
+
+[source,shell]
 ----
-TASK [Gathering Facts] *********************************************************
-TASK [Pre-task] ****************************************************************
-RUNNING HANDLER [Say Hi] *******************************************************
-TASK [simple : Task in simple role] ********************************************
-TASK [Task] ********************************************************************
-RUNNING HANDLER [Say Hi] *******************************************************
-TASK [Post-task] ***************************************************************
-RUNNING HANDLER [Say Hi] *******************************************************
+playbook: multiple-plays.yml
+
+  play #1 (node1): Configure the web server     TAGS: [play1]
+      TASK TAGS: [play1, web]
+
+  play #2 (node2,node3): Configure the database servers TAGS: [play2]
+      TASK TAGS: [db, play2]
 ----
 
-.Question
-The role and the tasks both notify `Say Hi`, but the handler runs only once between them. Why?
+Now use the tags to run only specifc plays or tasks:
+
+[source,shell]
+----
+$ ansible-playbook multiple-plays.yml --tags play1
+$ ansible-playbook multiple-plays.yml --tags db
+----
+
+You can use more than one tag to run multiple plays or tasks:
+
+[source,shell]
+----
+$ ansible-playbook multiple-plays.yml --tags play1,db
+----
+
+Now use `--start-at-task` to skip tasks:
+
+[source,shell]
+----
+$ ansible-playbook multiple-plays.yml --start-at-task "Report the result"
+----
+
+Now use `--step` to ask before each task (answer `y`, `n`, or `c` to continue without asking):
+
+[source,shell]
+----
+$ ansible-playbook multiple-plays.yml --step
+----
 
 == Clean up
 
-The playbooks replaced Apache's configuration and created directories under `/srv`. Start with
-clean nodes:
+The playbooks replaced Apache's configuration and created directories under `/srv`. Reset the nodes:
 
 [source,shell]
 ----
-nodectl reset
+$ nodectl reset
 ----

@@ -3,10 +3,10 @@
 
 Every play and every ad hoc command starts with a host pattern. In this lab you practice every pattern form using 12 nodes from the `cuackbrain.corp.internal` domain on a made-up inventory.
 
-To make this exploration agile we will use `--list-hosts` to show the match without connecting or modifying anything, and then use patterns and `--limit` to target the real lab nodes.
+To make this exploration agile we will use `--limit` to show the match with a simple playbook.
 
 *Book:* Chapter 5.3 Limiting hosts and Chapter 7. Targeting (7.1, 7.2) +
-*Environment:* lab8 (usw1-prod-core-lb01-a9f2.cuackbrain.corp.internal, usw1-prod-app-web01-b4c8.cuackbrain.corp.internal, usw1-prod-app-web02-d7e1.cuackbrain.corp.internal, usw1-prod-data-db01-f3a9.cuackbrain.corp.internal, usw1-stg-app-web01-c2b5.cuackbrain.corp.internal, use2-prod-core-dns01-e8d4.cuackbrain.corp.internal, use2-prod-app-api01-g1h6.cuackbrain.corp.internal, use2-prod-app-api02-j5k3.cuackbrain.corp.internal, use2-dev-app-web01-m9n2.cuackbrain.corp.internal, use2-dev-data-db01-p4q7.cuackbrain.corp.internal, euc1-prod-app-web01-r6s1.cuackbrain.corp.internal, euc1-stg-data-cache01-t8v5.cuackbrain.corp.internal) +
+*Environment:* lab8
 *Time:* about 40 minutes
 
 == Goals
@@ -19,44 +19,32 @@ To make this exploration agile we will use `--list-hosts` to show the match with
 
 == Before you start
 
-This lab uses the nodes of the `general` lab. It has no nodes of its own.
+This lab uses the nodes of the `lab8` lab using 12 nodes from the `cuackbrain.corp.internal` domain.
 
 [source,shell]
 ----
-$ nodectl start general
+$ nodectl start lab8
 $ mkdir -p ~/lab8 && cd ~/lab8
 ----
 
-IMPORTANT: Quote every pattern in the shell. The shell expands `*` and treats `!` as history
-expansion. Single quotes are the safest choice: `'web:!db'`.
+IMPORTANT: Quote every pattern in the shell. The shell expands `*` and treats `!` as history expansion. Single quotes are the safest choice: `'web:!db'`.
 
-== Exercise 1: --limit on a made-up inventory
+== Exercise 1: Explore the inventory
 
-Type the book's inventory (Listing 4). The city is part of each host name; it is not a group. None
-of these hosts exist, which is fine: the play below only uses `debug`, which runs on the control
-node, and `gather_facts: false` keeps Ansible from connecting.
-
-.test_limit.ini
-[source,ini]
+[source,shell]
 ----
-[web]
-node1.dallas.example.com
-node2.dallas.example.com
-node3.houston.example.com
-node4.houston.example.com
-
-[db]
-node5.dallas.example.com
-node6.dallas.example.com
-node7.houston.example.com
-node8.houston.example.com
+$ ansible-inventory --graph
 ----
 
-.test_limit.yaml
+Notice there are multiple groups and subgroups and that each node follows a naming convention as `<region>-<environment>-<service>-<instance>.cuackbrain.corp.internal` 
+
+== Exercise 2: Creating a simple playbook
+
+.playbook.yaml
 [source,yaml]
 ----
 ---
-- name: Limit example play
+- name: Simple playbook
   hosts: all
   gather_facts: false
   tasks:
@@ -67,159 +55,40 @@ node8.houston.example.com
 
 [source,shell]
 ----
-ansible-playbook test_limit.yaml -i test_limit.ini
+$ ansible-playbook playbook.yml
 ----
 
-Every one of the eight hosts prints its name. Now narrow the run. Write down the hosts you expect
-*before* each command, then compare:
+Every one of the twelve hosts prints its name.
+
+== Exercise 3: Narrowing the run with --limit
+
+Now narrow the run with `--limit`. Write down the hosts you expect *before* each command, then compare:
 
 [source,shell]
 ----
-ansible-playbook test_limit.yaml -i test_limit.ini --limit '*.dallas.*'
-ansible-playbook test_limit.yaml -i test_limit.ini --limit '!*.dallas.*'
-ansible-playbook test_limit.yaml -i test_limit.ini --limit 'web'
-ansible-playbook test_limit.yaml -i test_limit.ini --limit '*.houston.*:&db'
-ansible-playbook test_limit.yaml -i test_limit.ini --limit '!web:&*.dallas.*'
-ansible-playbook test_limit.yaml -i test_limit.ini --limit 'web:db:!node1.dallas.example.com'
+$ ansible-playbook playbook.yml --limit 'usw1-prod-app-web01-b4c8.cuackbrain.corp.internal' # one host
+$ ansible-playbook playbook.yml --limit '*west*'   # west nodes (wildcard)
+$ ansible-playbook playbook.yml --limit '!*west*'   # non west nodes (wildcard)
+$ ansible-playbook playbook.yml --limit 'us_west_1,us_east_2' # us_west_1 and us_east_2 groups (union)
+$ ansible-playbook playbook.yml --limit 'us_west_1:us_east_2' # same as above (union)
+$ ansible-playbook playbook.yml --limit 'tier_app:&prod'   # tier_app and prod groups (intersection)
+$ ansible-playbook playbook.yml --limit 'tier_app:!prod'   # tier_app and prod nodes (exclusion)
+$ ansible-playbook playbook.yml --limit 'all:!prod'   # everything except prod nodes (exclusion)
+$ ansible-playbook playbook.yml --limit '*data*:*web*'   # data and web nodes
+$ ansible-playbook playbook.yml --limit 'tier_app'   # tier_app group
+$ ansible-playbook playbook.yml --limit 'tier_app:&prod:!*api*'   # tier_app and prod nodes except api nodes
+$ ansible-playbook playbook.yml --limit 'prod' # all hosts of the group
+$ ansible-playbook playbook.yml --limit 'prod[0]' # first host of the group
+$ ansible-playbook playbook.yml --limit 'prod[-1]' # last host
+$ ansible-playbook playbook.yml --limit 'prod[0:1]' # a range is inclusive: two hosts
+$ ansible-playbook playbook.yml --limit 'prod[0-3]' # a range is inclusive: four hosts
 ----
-
-[cols="2,3",options="header"]
-|===
-|--limit |Hosts
-|`'*.dallas.*'` |node1, node2, node5, node6
-|`'!*.dallas.*'` |node3, node4, node7, node8
-|`'*.houston.*:&db'` |node7, node8
-|`'!web:&*.dallas.*'` |node5, node6
-|`'web:db:!node1.dallas.example.com'` |every host except node1
-|===
-
-Two traps from the book:
-
-[source,shell]
-----
-ansible-playbook test_limit.yaml -i test_limit.ini --limit 'houston'
-ansible-playbook test_limit.yaml -i test_limit.ini --limit web --limit db --list-hosts
-----
-
-`houston` alone matches nothing (no host or group has that exact name), and repeating `--limit`
-does not merge the patterns: the last one wins.
-
-== Exercise 2: Every pattern form with --list-hosts
-
-Type the inventory of book chapter 7 (Listing 11):
-
-.patterns.ini
-[source,ini]
-----
-[main]
-web.example.com
-data.example.com
-
-[lab]
-labhost1.example.com
-labhost2.example.com
-
-[test]
-test1.example.com
-test2.example.com
-
-[datacenter1]
-labhost1.example.com
-test1.example.com
-
-[datacenter2]
-labhost2.example.com
-test2.example.com
-
-[datacenter:children]
-datacenter1
-datacenter2
-
-[new]
-192.168.2.1
-192.168.2.2
-----
-
-`--list-hosts` resolves the pattern and prints the match without connecting (book 7.2). Predict
-each result, then run the command:
-
-[source,shell]
-----
-ansible -i patterns.ini web.example.com --list-hosts      # one host
-ansible -i patterns.ini 192.168.2.1 --list-hosts          # an IP address is a host name too
-ansible -i patterns.ini lab --list-hosts                  # a group
-ansible -i patterns.ini datacenter --list-hosts           # a parent group (children)
-ansible -i patterns.ini '*.example.com' --list-hosts      # wildcard on host names
-ansible -i patterns.ini 'datacenter*' --list-hosts        # wildcard on group names
-ansible -i patterns.ini 'lab,test' --list-hosts           # or (lab:test means the same)
-ansible -i patterns.ini 'lab:&datacenter1' --list-hosts   # and
-ansible -i patterns.ini 'datacenter1:!test1.example.com' --list-hosts   # not
-ansible -i patterns.ini 'all:!test' --list-hosts          # everything except a group
-ansible -i patterns.ini '!test,lab' --list-hosts          # order does not matter
-ansible -i patterns.ini '~(web|data)\.example\.com' --list-hosts         # regular expression
-ansible -i patterns.ini 'lab[0]' --list-hosts             # first host of the group
-ansible -i patterns.ini 'lab[-1]' --list-hosts            # last host
-ansible -i patterns.ini 'lab[0:1]' --list-hosts           # a range is inclusive: two hosts
-----
-
-[source,text]
-----
-  hosts (1):
-    labhost1.example.com
-----
-
-.Questions
-. Why does `'!test,lab'` return only the two `lab` hosts, and not "everything except test, plus lab"?
-. `lab[0:1]` returns two hosts. How many would a Python slice `[0:1]` return?
-. What does `'datacenter*'` select that `datacenter` alone does not?
-
-== Exercise 3: Patterns on the real nodes
-
-Now group the four lab nodes in a project inventory and use patterns for real.
-
-.inventory.ini
-[source,ini]
-----
-[web]
-node1 ansible_host=10.8.0.11
-node2 ansible_host=10.8.0.12
-
-[db]
-node3 ansible_host=10.8.0.13
-node4 ansible_host=10.8.0.14
-
-[dc1]
-node1
-node3
-
-[dc2]
-node2
-node4
-
-[datacenters:children]
-dc1
-dc2
-
-[all:vars]
-ansible_user=student
-----
-
-[source,shell]
-----
-ansible-inventory -i inventory.ini --graph
-ansible -i inventory.ini 'web:&dc2' -m ansible.builtin.ping
-ansible -i inventory.ini 'datacenters:!node4' -m ansible.builtin.ping
-ansible -i inventory.ini 'db[0]' -a hostname
-----
-
-`-i inventory.ini` replaces the inventory from `~/.ansible.cfg` for that command only; the SSH
-key still comes from `~/.ansible.cfg`.
 
 == Exercise 4: Patterns in YAML and the hosts still in the play
 
-In a playbook the pattern goes in `hosts:`. Quote it when it contains `*`, `&` or `!`: at the start
-of a value YAML reads `!` as a tag, `*` as an alias and `&` as an anchor. This play fails a task on node2 on purpose and then prints
-`ansible_play_hosts`, the hosts still active in the play.
+In a playbook the pattern goes in `hosts:`.
+
+TIP: Quote it when it contains `*`, `&` or `!`: at the start of a value YAML reads `!` as a tag, `*` as an alias and `&` as an anchor.
 
 .play_hosts.yml
 [source,yaml]
@@ -227,45 +96,11 @@ of a value YAML reads `!` as a tag, `*` as an alias and `&` as an anchor. This p
 ---
 - name: Watch a failed host leave the play
   hosts: "web:db"
-  gather_facts: false
-  tasks:
-    - name: Fail on node2 only
-      ansible.builtin.command: /bin/false
-      when: inventory_hostname == "node2"
-      changed_when: false
-
-    - name: Show the hosts still in the play
-      ansible.builtin.debug:
-        var: ansible_play_hosts
 ----
-
-[source,shell]
-----
-ansible-playbook -i inventory.ini play_hosts.yml --list-hosts
-ansible-playbook -i inventory.ini play_hosts.yml
-ansible-playbook -i inventory.ini play_hosts.yml --limit dc1
-----
-
-[source,text]
-----
-fatal: [node2]: FAILED! => {"changed": false, "cmd": ["/bin/false"], ...}
-...
-ok: [node1] => {
-    "ansible_play_hosts": [
-        "node1",
-        "node3",
-        "node4"
-    ]
-}
-----
-
-node2 failed, so it left the play and the second task never ran there. With `--limit dc1`, only
-node1 and node3 run: `--limit` intersects with `hosts:`, it does not replace it.
-
-.Check your work
-Change `hosts:` to `!db` without quotes and run `--syntax-check`. Read the error, then try
-`*.example.com` without quotes. Put the quotes back.
 
 == Clean up
 
-Nothing on the nodes was changed. Remove the project directory if you want: `rm -rf ~/lab8`.
+[source,shell]
+----
+$ nodectl destroy lab8
+----

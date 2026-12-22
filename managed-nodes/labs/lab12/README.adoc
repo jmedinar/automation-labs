@@ -1,10 +1,8 @@
 = Lab 12: Variables and Precedence
 :icons: font
 
-Variables make one playbook fit many hosts. In this lab you use simple values, lists, and
-dictionaries, put variables in the inventory and in `group_vars/` and `host_vars/`, pass them on the
-command line, read the magic variables Ansible sets for you, and finally build the precedence
-project from the book to watch one variable win over all the others.
+Variables make one playbook fit many hosts. In this lab you use simple values, lists, and dictionaries, put variables in the inventory and in `group_vars/` and `host_vars/`, pass them on the
+command line, read the magic variables Ansible sets for you, and finally build the precedence project to watch one variable win over all the others.
 
 *Book:* Chapter 9. Variables (9.1 to 9.4) +
 *Environment:* general (node1-node4, Fedora) +
@@ -23,17 +21,15 @@ project from the book to watch one variable win over all the others.
 
 [source,shell]
 ----
-nodectl start general
-nodectl status
-mkdir -p ~/lab12 && cd ~/lab12
-ansible managed -m ansible.builtin.ping
+$ nodectl start general
+$ mkdir -p ~/lab12 && cd ~/lab12
 ----
 
 == Exercise 1: Values, lists, and dictionaries
 
-Type the book's first variables playbook (9.2.2). It runs on the control node only.
+Type the first variables playbook 
 
-.var-example1.yml
+.example1.yml
 [source,yaml]
 ----
 ---
@@ -81,48 +77,39 @@ Type the book's first variables playbook (9.2.2). It runs on the control node on
 
 [source,shell]
 ----
-ansible-playbook -i localhost, var-example1.yml
-ansible-playbook -i localhost, var-example1.yml -e user_type=admin
+$ ansible-playbook example1.yml
+$ ansible-playbook example1.yml -e user_type=admin
 ----
-
-[source,text]
-----
-    "msg": "User is joe"
-    "msg": "First package is httpd"
-    "msg": "Packages: ['httpd', 'postgresql-server']"
-    "msg": "Number of packages: 2"
-    "msg": "App web listens on 8080"
-    "msg": "JOE"
-    "msg": "joe is a user running the app web on port 8080."
-----
-
-With `-e user_type=admin` the last line says `joe is a admin ...`: `default()` is used only while the
-variable is undefined.
-
-.Question
-Change `{{ packages[0] }}` to `{{ packages[-1] }}` and `{{ app.name }}` to `{{ app.version }}`. Which
-one fails, and what does the error say?
 
 == Exercise 2: Inventory variables, group_vars, and host_vars
 
-Build a project inventory for the four nodes with two groups. Variables go on a host line, in
-`[group:vars]`, and in YAML files named after a group or a host.
+Build a static inventory using a directory structure for the four nodes under two groups `web` and `db`:
 
 [source,shell]
 ----
-mkdir -p ~/lab12/project/group_vars ~/lab12/project/host_vars && cd ~/lab12/project
+$ mkdir -p ~/lab12/inventory/group_vars ~/lab12/inventory/host_vars
 ----
 
-.inventory.ini
+.inventory/hosts
 [source,ini]
 ----
 [web]
-node1 ansible_host=10.8.0.11 http_port=8080
+node1 ansible_host=10.8.0.11
 node2 ansible_host=10.8.0.12
 
 [db]
 node3 ansible_host=10.8.0.13
 node4 ansible_host=10.8.0.14
+----
+
+The `ansible_host` variable is specific to the host and is used to resolve the hostname to the IP address.
+
+Some variables are applicable to all hosts in a group, these are called group variables and are defined in the `[group:vars]` section of the inventory file.
+
+.inventory/hosts
+[source,ini]
+----
+...previous content...
 
 [web:vars]
 http_port=80
@@ -132,7 +119,9 @@ app_role=frontend
 ansible_user=student
 ----
 
-.group_vars/db.yml
+Inventory variables can also be defined under the `group_vars/` and `host_vars/` directories, this is a good practice to keep the inventory file clean and readable.
+
+.inventory/group_vars/db.yml
 [source,yaml]
 ----
 ---
@@ -140,12 +129,16 @@ app_role: database
 db_port: 5432
 ----
 
-.host_vars/node4.yml
+.inventory/host_vars/node4.yml
 [source,yaml]
 ----
 ---
 db_port: 5433
 ----
+
+NOTE: Here for practice purposes we are mixing techniques but ideally you should pick one and stick to it.
+
+Let's create a playbook to show the variables:
 
 .show-vars.yml
 [source,yaml]
@@ -169,23 +162,10 @@ Look at the variables before you run anything, then run the play:
 
 [source,shell]
 ----
-ansible-inventory -i inventory.ini --graph --vars
-ansible-inventory -i inventory.ini --host node4
-ansible-playbook -i inventory.ini show-vars.yml
+$ ansible-inventory -i inventory --graph --vars
+$ ansible-inventory -i inventory --host node4
+$ ansible-playbook -i inventory show-vars.yml
 ----
-
-[source,text]
-----
-    "msg": "node1 is a frontend on port 8080"
-    "msg": "node2 is a frontend on port 80"
-    "msg": "node3 is a database on port 5432"
-    "msg": "node4 is a database on port 5433"
-    "msg": "node4 database port is 5433"
-----
-
-.Check your work
-* Why does node1 use 8080 and node2 use 80? (Host variables beat group variables.)
-* Which file gave node4 its `db_port`? Which one gave node3 its `db_port`?
 
 == Exercise 3: Play variables and extra variables
 
@@ -226,8 +206,10 @@ app_port: 8080
         msg: "{{ app_user }} deploys {{ app_name }} release {{ release }} on port {{ app_port }}"
 ----
 
-Run it and type `2.1` at the prompt. Then pass `release` with `-e` in its three forms: the prompt
-disappears because the value already exists.
+Run it with the default values and you will be prompted for the "release": type `2.0` at the prompt.
+Run it again but pass `release=3.0` with `-e` you won't be prompted because the value already exists.
+
+Now create the following extra variables file:
 
 .data.yml
 [source,yaml]
@@ -244,31 +226,18 @@ users:
     home_dir: /users/acook
 ----
 
+Run the playbook again but this time pass the extra variables file with `-e @data.yml`:
+
 [source,shell]
 ----
-ansible-playbook play-vars.yml
-ansible-playbook play-vars.yml -e release=3.0
-ansible-playbook play-vars.yml -e '{"release": "4.0", "app_port": 9090}'
-ansible-playbook play-vars.yml -e @data.yml
-ansible localhost -m ansible.builtin.debug -a 'msg="{{ users.acook.first_name }} lives in {{ users["acook"]["home_dir"] }}"' -e @data.yml
+$ ansible-playbook play-vars.yml -e @data.yml
 ----
-
-[source,text]
-----
-    "msg": "joe deploys inventory-api release 3.0 on port 8080"
-    "msg": "joe deploys inventory-api release 4.0 on port 9090"
-    "msg": "joe deploys inventory-api release 5.0 on port 8080"
-    "msg": "Anne lives in /users/acook"
-----
-
-The JSON form changed `app_port` even though `vars/app.yml` sets it: extra variables beat every
-other source.
 
 == Exercise 4: Magic variables
 
-Ansible sets some names for you (9.3.5). Run this against the project inventory from Exercise 2:
+Ansible sets some variables for you.
 
-.project/magic.yml
+.magic.yml
 [source,yaml]
 ----
 ---
@@ -291,98 +260,39 @@ Ansible sets some names for you (9.3.5). Run this against the project inventory 
 
 [source,shell]
 ----
-cd ~/lab12/project
-ansible-playbook -i inventory.ini magic.yml --limit 'node1,node3'
+$ ansible-playbook -i inventory magic.yml --limit 'node1,node3'
 ----
 
-[source,text]
-----
-    "msg": "node1 is in ['web']"
-    "msg": "node3 is in ['db']"
-        "Groups: {'all': ['node1', 'node2', 'node3', 'node4'], 'ungrouped': [], 'web': ['node1', 'node2'], 'db': ['node3', 'node4']}",
-        "Hosts in this play: ['node1', 'node3']",
-        "Playbook directory: /home/student/lab12/project"
-----
+== Exercise 5: Understanding variable precedence
 
-`groups` always shows the whole inventory; `ansible_play_hosts` shows only the hosts left after
-`--limit`.
+We will ser the variable `my_var` to a message that names the source.
 
-== Exercise 5: Watch one variable win
-
-This is the practice project from book 9.4.1. Every source sets `my_var` to a message that names the
-source. The two hosts use `ansible_connection=local`, so the project runs on the control node.
-
-[source,text]
-----
-practice/
-├── ansible.cfg
-├── playbook.yml
-├── varfile.yml
-├── included_vars.yml
-├── group_vars/web.yml
-├── host_vars/serverA.yml
-├── inventory/
-│   ├── hosts
-│   ├── group_vars/web
-│   └── host_vars/serverA, serverB
-└── roles/
-    ├── common/{defaults,vars,tasks}/main.yml
-    └── simple/{defaults,vars,tasks}/main.yml
-----
+In a new directory we will create the following structure that emulates a complete Ansible project.
 
 [source,shell]
 ----
-mkdir -p ~/lab12/practice && cd ~/lab12/practice
-mkdir -p group_vars host_vars inventory/group_vars inventory/host_vars \
-  roles/common/{defaults,vars,tasks} roles/simple/{defaults,vars,tasks}
 ----
 
-This project has its own `ansible.cfg`. It replaces `~/.ansible.cfg` completely while you work in
-this directory, which is fine because nothing here uses SSH.
+Then use the `tree` command to verify your structure looks like this:
 
-.ansible.cfg
-[source,ini]
+[source,shell]
 ----
-[defaults]
-inventory = inventory
-roles_path = roles
-host_key_checking = false
-interpreter_python = auto_silent
-----
-
-.inventory/hosts
-[source,ini]
-----
-[web]
-serverA ansible_connection=local
-serverB ansible_connection=local
-----
-
-Now the variable files. Each one is two lines: `---` and `my_var: "<message>"`.
-
-[cols="2,5",options="header"]
-|===
-| File | my_var value
-| inventory/group_vars/web | `"Hello from inventory group_vars/web. Next: remove my_var here."`
-| inventory/host_vars/serverA | `"Hello from inventory host_vars/serverA. Next: remove my_var here."`
-| inventory/host_vars/serverB | `"Hello from inventory host_vars/serverB. Next: remove my_var here."`
-| group_vars/web.yml | `"Hello from playbook group_vars/web.yml. Next: remove my_var here."`
-| host_vars/serverA.yml | `"Hello from playbook host_vars/serverA.yml. Next: remove my_var here."`
-| varfile.yml | `"Hello from vars_files (varfile.yml). Next: remove my_var here or drop vars_files."`
-| included_vars.yml | `"Hello from include_vars (included_vars.yml). Next: remove this task or my_var here."`
-| roles/common/defaults/main.yml | `"Hello from role defaults (roles/common/defaults). Next: remove my_var here."`
-| roles/common/vars/main.yml | `"Hello from role vars (roles/common/vars). Next: remove my_var here."`
-| roles/simple/defaults/main.yml | `"Hello from simple role defaults. Next: remove my_var here."`
-| roles/simple/vars/main.yml | `"Hello from simple role vars. Next: remove my_var here."`
-|===
-
-For example:
-
-.inventory/group_vars/web
-[source,yaml]
-----
----
-my_var: "Hello from inventory group_vars/web. Next: remove my_var here."
+$ tree
+.
+├── group_vars
+├── host_vars
+├── inventory
+│   ├── group_vars
+│   └── host_vars
+└── roles
+    ├── common
+    │   ├── defaults
+    │   ├── tasks
+    │   └── vars
+    └── simple
+        ├── defaults
+        ├── tasks
+        └── vars
 ----
 
 The task file of each role prints the value:

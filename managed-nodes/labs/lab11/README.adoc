@@ -1,10 +1,7 @@
 = Lab 11: Project Layout, Imports and Includes
 :icons: font
 
-Real projects split their automation into several files. In this lab you learn where Ansible looks
-for a relative path, glue playbooks together with `import_playbook`, and compare static
-`import_tasks` with dynamic `include_tasks`. You finish with one task file that installs any service
-you pass to it.
+Real projects split their automation into several files. In this lab you learn where Ansible looks for a relative path, glue playbooks together with `import_playbook`, `import_tasks` and `include_tasks`. You finish with one task file that installs any service you pass to it.
 
 *Book:* Chapter 8. Playbooks (8.3 Project layout and reuse) +
 *Environment:* general (node1-node4, Fedora) +
@@ -21,16 +18,13 @@ you pass to it.
 
 [source,shell]
 ----
-nodectl start general
-nodectl status
-mkdir -p ~/lab11 && cd ~/lab11
-ansible managed -m ansible.builtin.ping
+$ nodectl start general
+$ mkdir -p ~/lab11 && cd ~/lab11
 ----
 
 == Exercise 1: Relative paths
 
-Type this layout exactly (book 8.3.1). The inventory holds only `localhost`; the play sets
-`connection: local`, so no SSH is used.
+Type this layout exactly. The inventory holds only `localhost`; the play sets `connection: local`, so no SSH is used.
 
 [source,text]
 ----
@@ -39,14 +33,16 @@ relative/
 ├── playbook.yml
 ├── vars.yml
 └── tasks/
-    ├── a.yml
-    └── b.yml
+    ├── yellow.yml
+    └── blue.yml
 ----
 
 [source,shell]
 ----
-mkdir -p ~/lab11/relative/tasks && cd ~/lab11/relative
+$ mkdir -p ~/lab11/relative/tasks && cd ~/lab11/relative
 ----
+
+Create the inventory file:
 
 .inventory
 [source,ini]
@@ -54,12 +50,16 @@ mkdir -p ~/lab11/relative/tasks && cd ~/lab11/relative
 localhost
 ----
 
+Create the vars file:
+
 .vars.yml
 [source,yaml]
 ----
 ---
-message_from_vars_file: "Hello from the vars file!"
+message_from_vars_file: RED
 ----
+
+Create the playbook file:
 
 .playbook.yml
 [source,yaml]
@@ -69,72 +69,63 @@ message_from_vars_file: "Hello from the vars file!"
   hosts: localhost
   gather_facts: false
   connection: local
+
   vars_files:
     - vars.yml
+
   tasks:
-    - name: First task in the playbook
+
+    - name: Task 1
       ansible.builtin.debug:
-        msg: I am the first task local to the playbook file
+        msg: "{{ message_from_vars_file }}"
 
-    - name: Second task in the playbook
-      ansible.builtin.debug:
-        var: message_from_vars_file
+    - name: Import tasks/yellow.yml
+      ansible.builtin.import_tasks: tasks/yellow.yml
 
-    - name: Import tasks from tasks/a.yml
-      ansible.builtin.import_tasks: tasks/a.yml
-
-    - name: Import tasks from tasks/b.yml relative to the playbook file
-      ansible.builtin.import_tasks: tasks/b.yml
+    - name: Import tasks/blue.yml
+      ansible.builtin.import_tasks: tasks/blue.yml
 ----
 
-.tasks/a.yml
+Create the task yellow and blue files:
+
+.tasks/yellow.yml
 [source,yaml]
 ----
 ---
-- name: Task in a.yml
+- name: Task Yellow
   ansible.builtin.debug:
-    msg: I am at task a in the tasks/a.yml file
+    msg: YELLOW
 
-- name: Import tasks from b.yml relative to this file
-  ansible.builtin.import_tasks: b.yml
+- name: Import tasks/blue.yml relative to yellow.yml
+  ansible.builtin.import_tasks: blue.yml
 ----
 
-.tasks/b.yml
+.tasks/blue.yml
 [source,yaml]
 ----
 ---
-- name: Task in tasks/b.yml
+- name: Task Blue
   ansible.builtin.debug:
-    msg: I am at task b
+    msg: BLUE
 ----
 
-Run it from inside the project, then from your home directory:
+Run the playbook from inside the relative project, then again from your home directory:
 
 [source,shell]
 ----
-ansible-playbook -i inventory playbook.yml
-cd ~
-ansible-playbook -i ~/lab11/relative/inventory ~/lab11/relative/playbook.yml
+$ ansible-playbook -i inventory playbook.yml
+$ cd ~
+$ ansible-playbook -i ~/lab11/relative/inventory ~/lab11/relative/playbook.yml
 ----
 
-Both runs end with `localhost : ok=5`. Task b runs twice: once through `a.yml` (which names `b.yml`
-with no directory because both files are in `tasks/`) and once from the playbook.
+Both runs are successful because paths are resolved relative to the playbook file not to your location in the filesystem.
 
 Paths on the command line are different: the shell resolves them. Still in your home directory, try:
 
 [source,shell]
 ----
-ansible-playbook -i ~/lab11/relative/inventory ~/lab11/relative/playbook.yml -e @vars.yml
+$ ansible-playbook -i ~/lab11/relative/inventory ~/lab11/relative/playbook.yml -e @vars.yml
 ----
-
-[source,text]
-----
-[ERROR]: ... No such file or directory: '/home/student/vars.yml'
-----
-
-.Question
-Rename `relative/vars.yml` to `relative/vars/vars.yml` without changing the playbook. Does the play
-still find it? (Hint: book 8.3.1 lists the directories Ansible searches.)
 
 == Exercise 2: Import playbooks
 
@@ -191,30 +182,29 @@ mkdir -p ~/lab11/site && cd ~/lab11/site
   ansible.builtin.import_playbook: db.yml
 ----
 
+List the hosts that will be managed by the playbook:
+
 [source,shell]
 ----
-ansible-playbook site.yml --list-hosts
-ansible-playbook site.yml
+$ ansible-playbook site.yml --list-hosts
 ----
+
+Now run the playbook:
 
 [source,text]
 ----
-  play #1 (localhost): Local setup ...
-  play #2 (node1): Web servers ...
-  play #3 (node2): Database servers ...
+$ ansible-playbook site.yml
 ----
 
-`site.yml` is a common name for the playbook that runs the whole project. Each imported playbook can
-still run on its own: `ansible-playbook web.yml`.
+TIP: `site.yml` is a common name for the playbook that runs the whole project. Each imported playbook can still be run individually.
 
 == Exercise 3: import_tasks versus include_tasks
 
-A task file is a list of tasks with no `hosts:` key. Import it once and include it once in the same
-play:
+A task file is a list of tasks with no `hosts:` key. Import it once and include it once in the same play:
 
 [source,shell]
 ----
-mkdir -p ~/lab11/tasks && cd ~/lab11
+$ mkdir -p ~/lab11/tasks && cd ~/lab11
 ----
 
 .tasks/greet.yml
@@ -238,11 +228,11 @@ mkdir -p ~/lab11/tasks && cd ~/lab11
   hosts: node1
   gather_facts: false
   tasks:
-    - name: Static import of greet.yml
+    - name: Static IMPORT of greet.yml
       ansible.builtin.import_tasks: tasks/greet.yml
       tags: greet
 
-    - name: Dynamic include of greet.yml
+    - name: Dynamic INCLUDE of greet.yml
       ansible.builtin.include_tasks: tasks/greet.yml
       tags: greet
 
@@ -255,41 +245,68 @@ Run these three commands and compare:
 
 [source,shell]
 ----
-ansible-playbook import-include.yml --list-tasks
-ansible-playbook import-include.yml --tags greet
-ansible-playbook import-include.yml --start-at-task 'Say goodbye'
-----
-
-[source,text]
-----
-# --list-tasks
-      Say hello                      TAGS: [greet]
-      Say goodbye                    TAGS: [greet]
-      Dynamic include of greet.yml   TAGS: [greet]
-      Final task                     TAGS: []
-
-# --tags greet
-TASK [Say hello] / TASK [Say goodbye]
-TASK [Dynamic include of greet.yml]
-included: .../tasks/greet.yml for node1     <- but its tasks do not run
+$ ansible-playbook import-include.yml --list-tasks
+$ ansible-playbook import-include.yml
+$ ansible-playbook import-include.yml --tags greet
+$ ansible-playbook import-include.yml --start-at-task 'Say goodbye'
 ----
 
 What happened:
 
-* `--list-tasks` shows the imported tasks one by one, but only the include task itself.
-* The tag on the import is copied to every imported task. The tag on the include applies to the
-  include only; the tasks inside have no tag, so `--tags greet` skips them.
-* `--start-at-task` can start at an imported task, but never inside an included file.
+* `--list-tasks` shows the imported playbook as tasks, but the included playbook as a task itself.
 
-.Check your work
-Add `when: false` to the import and run the play. Then move it to the include. In which case do you
-see two skipped tasks, and in which case one?
+* Running the playbook without tags runs the hello and goodbye tasks twice.
+
+* The tag on the import is copied to every imported task. The tag on the include *applies to the include task only*; the tasks inside have no tag, so `--tags greet` skips them.
+
+* `--start-at-task` can start at an imported task, but never inside an included file.
 
 == Exercise 4: A parametrized task file
 
-Replace hard-coded names with variables and the same file installs any service (book 8.3.3):
+Let's create a task file that installs a single service, enables it and starts it.
 
-.install-package-parametrized.yml
+.install-httpd.yml
+[source,yaml]
+----
+---
+- name: Install package httpd
+  ansible.builtin.dnf:
+    name: httpd
+    state: present
+
+- name: Start service httpd
+  ansible.builtin.systemd:
+    name: httpd
+    enabled: true
+    state: started
+    daemon_reload: true
+----
+
+Now let's create a playbook that installs httpd on node1.
+
+.services.yml
+[source,yaml]
+----
+---
+- name: Install services
+  hosts: node1
+  become: true
+  tasks:
+
+    - name: Install httpd
+      ansible.builtin.import_tasks: install-httpd.yml
+----
+
+Run the playbook:
+
+[source,shell]
+----
+ansible-playbook services.yml
+----
+
+Let's improve the task file by parametrizing it.
+
+.install-parametrized.yml
 [source,yaml]
 ----
 ---
@@ -306,89 +323,114 @@ Replace hard-coded names with variables and the same file installs any service (
     daemon_reload: true
 ----
 
-.parametrized.yml
+Now modify the playbook to use the parametrized task file and install httpd and vsftpd.
+
+.services.yml
 [source,yaml]
 ----
 ---
-- name: Install services from one task file
+- name: Install services
   hosts: node1
   become: true
   tasks:
-    - name: Install and start httpd
-      ansible.builtin.import_tasks: install-package-parametrized.yml
+    - name: Install httpd
+      ansible.builtin.import_tasks: install-parametrized.yml
       vars:
         package: httpd
         service: httpd
 
-    - name: Install and start vsftpd
-      ansible.builtin.import_tasks: install-package-parametrized.yml
+    - name: Install vsftpd
+      ansible.builtin.import_tasks: install-parametrized.yml
       vars:
         package: vsftpd
         service: vsftpd
 ----
 
+Run the playbook:
+
 [source,shell]
 ----
-ansible-playbook parametrized.yml
-ansible-playbook parametrized.yml --list-tasks
-ansible node1 -m ansible.builtin.command -a 'systemctl is-active httpd vsftpd'
+ansible-playbook services.yml
 ----
-
-[source,text]
-----
-TASK [Install package httpd] ...
-TASK [Start service httpd] ...
-TASK [Install package vsftpd] ...
-TASK [Start service vsftpd] ...
-----
-
-Notice that `--list-tasks` prints `Install package {{ package }}`: it lists the tasks before the
-variables are applied.
 
 == Exercise 5: Loop over a task file
 
-`import_tasks` cannot loop. `include_tasks` can, once per item:
+Let's improve the task file further by making it install any service you pass to it using a loop.
 
-.loop-include.yml
+.services.yml
 [source,yaml]
 ----
 ---
-- name: Install several services
-  hosts: node2
+- name: Install services
+  hosts: node1
   become: true
   tasks:
     - name: Install and start each package
-      ansible.builtin.include_tasks: install-package-parametrized.yml
+      ansible.builtin.include_tasks: install-parametrized.yml
       vars:
         package: "{{ item.package }}"
         service: "{{ item.service }}"
       loop:
         - package: httpd
           service: httpd
+        - package: vsftpd
+          service: vsftpd
         - package: mariadb-server
           service: mariadb
 ----
 
+Run the playbook:
+
 [source,shell]
 ----
-ansible-playbook loop-include.yml
-ansible-playbook loop-include.yml
+ansible-playbook services.yml
 ----
 
-[source,text]
+Because the list of services is getting longer, let's move it to a variable file:
+
+.vars.yml
+[source,yaml]
 ----
-included: .../install-package-parametrized.yml for node2 => (item={'package': 'httpd', 'service': 'httpd'})
-included: .../install-package-parametrized.yml for node2 => (item={'package': 'mariadb-server', 'service': 'mariadb'})
-...
-node2 : ok=7    changed=0    unreachable=0    failed=0 ...      <- second run
+---
+services:
+  - package: httpd
+    service: httpd
+  - package: vsftpd
+    service: vsftpd
+  - package: mariadb-server
+    service: mariadb
 ----
 
-NOTE: Handlers defined inside an included task file may not be notified reliably. Keep handlers on
-the play (or in a role). You work with handlers in a later lab.
+Modify the playbook to use the variable file:
+
+.services.yml
+[source,yaml]
+----
+---
+- name: Install services
+  hosts: node1
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Install and start each package
+      ansible.builtin.include_tasks: install-parametrized.yml
+      vars:
+        package: "{{ item.package }}"
+        service: "{{ item.service }}"
+      loop: "{{ services }}"
+----
+
+Run the playbook:
+
+[source,shell]
+----
+ansible-playbook services.yml
+----
 
 == Clean up
 
-You installed and started services on node1 and node2. Recreate clean nodes:
+Recreate clean nodes:
 
 [source,shell]
 ----

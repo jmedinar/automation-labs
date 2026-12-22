@@ -1,4 +1,4 @@
-# Description: Inventories: 13 mixed-distribution nodes, you write the inventory
+# Description: Targeting: Nodes from the cuackbrain.corp.internal domain
 #
 # Each lab directory holds a compose.yml (the containers) and usually an
 # inventory.ini (what students point Ansible at). nodectl reads the node names
