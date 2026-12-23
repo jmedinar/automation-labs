@@ -1,47 +1,54 @@
 ---
+# Variable precedence practice.
+# By default only "Current color" prints (plus any role task not tagged never).
+# Higher / scoped sources are tagged [never, <name>]: comment them out, remove
+# "never", or run with --tags <name> to bring them into the play.
 - name: Variable precedence practice
-  hosts: all
+  hosts: node1
   gather_facts: false
+
   vars:
-    my_var: "Hello from play vars. Next: remove my_var under play vars."
+    color: "yellow"
+
   vars_files:
     - varfile.yml
+
   roles:
     - role: common
-      my_var: "Hello from role parameters on roles. Next: remove this my_var."
+      color: "green"
+
   tasks:
-    - name: Value after roles
+
+    - name: Current color
       ansible.builtin.debug:
-        msg: "{{ my_var }}"
+        msg: "{{ color }}"
+      tags:
+        - always
 
     - name: Block and task vars
+      tags: [never, block]
       vars:
-        my_var: "Hello from block vars. Next: remove block vars."
+        color: "light-violet"
       block:
-        - name: Task vars beat block vars on this task
+        - name: Current color inside block
           ansible.builtin.debug:
-            msg: "{{ my_var }}"
+            msg: "{{ color }}"
           vars:
-            my_var: "Hello from task vars. Next: remove task vars."
+            color: "light-fuchsia"
 
     - name: Load variables from a file at runtime
       ansible.builtin.include_vars:
         file: included_vars.yml
+      tags: [never, include_vars]
 
-    - name: Value after include_vars
-      ansible.builtin.debug:
-        msg: "{{ my_var }}"
-
-    - name: set_fact stores my_var on the host for the rest of the run
+    - name: set_fact stores color on the host for the rest of the run
       ansible.builtin.set_fact:
-        my_var: "Hello from set_fact. Next: remove the set_fact task."
-
-    - name: Value after set_fact
-      ansible.builtin.debug:
-        msg: "{{ my_var }}"
+        color: "magenta"
+      tags: [never, set_fact]
 
     - name: include_role parameters apply inside the included role
       ansible.builtin.include_role:
         name: simple
       vars:
-        my_var: "Hello from include_role parameters. Next: remove these vars."
+        color: "cyan"
+      tags: [never, include_role]

@@ -22,21 +22,21 @@ ansible_connection=local" > inventory/hosts
 # Create the files
 function create_file() {
     echo "---" > $1
-    echo "my_var: \"Hello from $1. Next: remove my_var here.\"" >> $1
+    echo "color: \"$2\"" >> $1
 }
 
-create_file "inventory/group_vars/web"
-create_file "inventory/host_vars/node1"
-create_file "inventory/host_vars/node2"
-create_file "group_vars/web.yml"
-create_file "host_vars/node1.yml"
-create_file "host_vars/node2.yml"
-create_file "varfile.yml"
-create_file "included_vars.yml"
-create_file "roles/common/defaults/main.yml"
-create_file "roles/common/vars/main.yml"
-create_file "roles/simple/defaults/main.yml"
-create_file "roles/simple/vars/main.yml"
+create_file "inventory/group_vars/web" "dark-gray"
+create_file "inventory/host_vars/node1" "violet"
+create_file "inventory/host_vars/node2" "dark-green"
+create_file "group_vars/web.yml" "light-gray"
+create_file "host_vars/node1.yml" "light-blue"
+create_file "host_vars/node2.yml" "light-green"
+create_file "varfile.yml" "light-yellow"
+create_file "included_vars.yml" "light-orange"
+create_file "roles/common/defaults/main.yml" "light-red"
+create_file "roles/common/vars/main.yml" "light-purple"
+create_file "roles/simple/defaults/main.yml" "light-brown"
+create_file "roles/simple/vars/main.yml" "light-pink"
 
 # Download playbooks
 curl -o roles/common/tasks/main.yml https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/common.yml

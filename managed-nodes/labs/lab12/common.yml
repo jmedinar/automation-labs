@@ -1,4 +1,5 @@
 ---
-- name: Print my_var inside the common role
+- name: Current color (common role)
   ansible.builtin.debug:
-    msg: "{{ my_var }}"
+    msg: "{{ color }}"
+  tags: [never, role]
