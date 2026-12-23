@@ -38,3 +38,4 @@ create_file "roles/common/vars/main.yml"
 create_file "roles/simple/defaults/main.yml"
 create_file "roles/simple/vars/main.yml"
 
+# Download playbooks

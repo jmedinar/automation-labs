@@ -1,0 +1,4 @@
+---
+- name: Print my_var inside the simple role
+  ansible.builtin.debug:
+    msg: "{{ my_var }}"

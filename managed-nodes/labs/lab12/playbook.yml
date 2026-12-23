@@ -1,0 +1,47 @@
+---
+- name: Variable precedence practice
+  hosts: all
+  gather_facts: false
+  vars:
+    my_var: "Hello from play vars. Next: remove my_var under play vars."
+  vars_files:
+    - varfile.yml
+  roles:
+    - role: common
+      my_var: "Hello from role parameters on roles. Next: remove this my_var."
+  tasks:
+    - name: Value after roles
+      ansible.builtin.debug:
+        msg: "{{ my_var }}"
+
+    - name: Block and task vars
+      vars:
+        my_var: "Hello from block vars. Next: remove block vars."
+      block:
+        - name: Task vars beat block vars on this task
+          ansible.builtin.debug:
+            msg: "{{ my_var }}"
+          vars:
+            my_var: "Hello from task vars. Next: remove task vars."
+
+    - name: Load variables from a file at runtime
+      ansible.builtin.include_vars:
+        file: included_vars.yml
+
+    - name: Value after include_vars
+      ansible.builtin.debug:
+        msg: "{{ my_var }}"
+
+    - name: set_fact stores my_var on the host for the rest of the run
+      ansible.builtin.set_fact:
+        my_var: "Hello from set_fact. Next: remove the set_fact task."
+
+    - name: Value after set_fact
+      ansible.builtin.debug:
+        msg: "{{ my_var }}"
+
+    - name: include_role parameters apply inside the included role
+      ansible.builtin.include_role:
+        name: simple
+      vars:
+        my_var: "Hello from include_role parameters. Next: remove these vars."

@@ -265,12 +265,13 @@ $ ansible-playbook -i inventory magic.yml --limit 'node1,node3'
 
 == Exercise 5: Understanding variable precedence
 
-We will ser the variable `my_var` to a message that names the source.
+We will set the variable `my_var` to a message that names the source.
 
-In a new directory we will create the following structure that emulates a complete Ansible project.
+Initialize the lab12 directory and create the files:
 
 [source,shell]
 ----
+$ curl -s https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/init-lab12.sh | bash
 ----
 
 Then use the `tree` command to verify your structure looks like this:
@@ -278,141 +279,19 @@ Then use the `tree` command to verify your structure looks like this:
 [source,shell]
 ----
 $ tree
-.
-├── group_vars
-├── host_vars
-├── inventory
-│   ├── group_vars
-│   └── host_vars
-└── roles
-    ├── common
-    │   ├── defaults
-    │   ├── tasks
-    │   └── vars
-    └── simple
-        ├── defaults
-        ├── tasks
-        └── vars
-----
-
-The task file of each role prints the value:
-
-.roles/common/tasks/main.yml
-[source,yaml]
-----
----
-- name: Print my_var inside the common role
-  ansible.builtin.debug:
-    msg: "{{ my_var }}"
-----
-
-.roles/simple/tasks/main.yml
-[source,yaml]
-----
----
-- name: Print my_var inside the simple role
-  ansible.builtin.debug:
-    msg: "{{ my_var }}"
-----
-
-.playbook.yml
-[source,yaml]
-----
----
-# Variable precedence practice.
-# Every source sets the same key: my_var.
-# Each value names its source. Remove the winning source, run again, and watch
-# the next lower source appear.
-- name: Variable precedence practice
-  hosts: serverA
-  gather_facts: false
-  vars:
-    my_var: "Hello from play vars. Next: remove my_var under play vars."
-  vars_files:
-    - varfile.yml
-  roles:
-    - role: common
-      # Role parameters apply while the role runs (high precedence).
-      my_var: "Hello from role parameters on roles:. Next: remove this my_var."
-  tasks:
-    - name: Value after roles (static merge winner unless a later task overrides)
-      ansible.builtin.debug:
-        msg: "{{ my_var }}"
-
-    - name: Block and task vars (apply only to this task)
-      vars:
-        my_var: "Hello from block vars. Next: remove block vars."
-      block:
-        - name: Task vars beat block vars on this task
-          ansible.builtin.debug:
-            msg: "{{ my_var }}"
-          vars:
-            my_var: "Hello from task vars. Next: remove task vars."
-
-    - name: Load variables from a file at runtime
-      ansible.builtin.include_vars:
-        file: included_vars.yml
-
-    - name: Value after include_vars
-      ansible.builtin.debug:
-        msg: "{{ my_var }}"
-
-    - name: set_fact stores my_var on the host for the rest of the run
-      ansible.builtin.set_fact:
-        my_var: "Hello from set_fact. Next: remove the set_fact task."
-
-    - name: Value after set_fact
-      ansible.builtin.debug:
-        msg: "{{ my_var }}"
-
-    - name: include_role parameters apply inside the included role
-      ansible.builtin.include_role:
-        name: simple
-      vars:
-        my_var: "Hello from include_role parameters. Next: remove these vars."
 ----
 
 First run with an extra variable. Every task shows the `-e` message:
 
 [source,shell]
 ----
-ansible-playbook playbook.yml -e 'my_var="Hello from your extra var (-e). Next: run again without -e."'
-ansible-playbook playbook.yml
+$ ansible-playbook playbook.yml -e 'my_var="Hello from your extra var (-e). Next: run again without -e."'
+$ ansible-playbook playbook.yml
 ----
 
-Without `-e`, each task shows a different winner:
+Now walk down the chain. Watch the task *Value after roles*. After each change run `ansible-playbook playbook.yml` again:
 
-[source,text]
-----
-TASK [common : Print my_var inside the common role]       "Hello from role parameters on roles:. ..."
-TASK [Value after roles (static merge winner ...)]        "Hello from role vars (roles/common/vars). ..."
-TASK [Task vars beat block vars on this task]             "Hello from task vars. ..."
-TASK [Value after include_vars]                           "Hello from include_vars (included_vars.yml). ..."
-TASK [Value after set_fact]                               "Hello from set_fact. ..."
-TASK [simple : Print my_var inside the simple role]       "Hello from include_role parameters. ..."
-----
-
-Now walk down the chain. Watch the task *Value after roles*. After each change run
-`ansible-playbook playbook.yml` again:
-
-[cols="1,3,3",options="header"]
-|===
-| Round | Remove `my_var` from | Value after roles now shows
-| 1 | roles/common/vars/main.yml | vars_files (varfile.yml)
-| 2 | varfile.yml | play vars
-| 3 | the `vars:` section of playbook.yml | playbook host_vars/serverA.yml
-| 4 | host_vars/serverA.yml | inventory host_vars/serverA
-| 5 | inventory/host_vars/serverA | playbook group_vars/web.yml
-| 6 | group_vars/web.yml | inventory group_vars/web
-| 7 | inventory/group_vars/web | role defaults (roles/common/defaults)
-|===
-
-Change only the `my_var` line (or delete only the task that sets it) so the rest of the project keeps
-working.
-
-.Check your work
-Compare your rounds with the precedence list in book 9.4. Which sources apply only to one task, and
-which stay on the host for the rest of the run?
+Change only the `my_var` line (or delete only the task that sets it) so the rest of the project keeps working.
 
 == Clean up
 

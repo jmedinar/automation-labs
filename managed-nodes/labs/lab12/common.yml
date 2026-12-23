@@ -1,0 +1,4 @@
+---
+- name: Print my_var inside the common role
+  ansible.builtin.debug:
+    msg: "{{ my_var }}"
