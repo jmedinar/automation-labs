@@ -1,4 +1,5 @@
 ---
-- name: Current color (simple role)
+- name: Current color (include_role params)
   ansible.builtin.debug:
     msg: "{{ color }}"
+  when: color == 'cyan'

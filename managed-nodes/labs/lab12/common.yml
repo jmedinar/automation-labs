@@ -1,5 +1,5 @@
 ---
-- name: Current color (common role)
+- name: Current color (role params)
   ansible.builtin.debug:
     msg: "{{ color }}"
-  tags: [never, role]
+  when: color == 'green'

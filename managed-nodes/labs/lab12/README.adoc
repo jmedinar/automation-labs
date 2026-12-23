@@ -314,9 +314,14 @@ $ tree
 └── varfile.yml
 ----
 
-Open `playbook.yml`. By default only the task *Current color* prints. Tasks that inject a higher or scoped value (`block`, `include_vars`, `set_fact`, `include_role`, and the debug inside the `common` role) are tagged `[never, ...]`, so they stay off until you enable them.
+List every place `color` is set:
 
-Start at the top of the precedence chain, then walk down. After each step, write the *source* and the *color* in a table before you change anything else.
+[source,shell]
+----
+$ find . -type f -exec grep -H color {} \;
+----
+
+Open `playbook.yml`. Several *Current color (...)* tasks each have a `when: color == '...'` condition. Only the task whose expected value matches the winner runs, so you see one color per play. Start at the top of the chain, fill the table, then comment out that source (or its `color:` line) and run again.
 
 [source,shell]
 ----
@@ -324,22 +329,7 @@ $ ansible-playbook playbook.yml -e color=red
 $ ansible-playbook playbook.yml
 ----
 
-Bring a tagged source into the run in either of these ways (pick one style and stick to it):
-
-* Comment the task (or the `color:` line in a vars file) out, *or*
-* Remove `never` from that task's tags, *or*
-* Run with an explicit tag, for example:
-
-[source,shell]
-----
-$ ansible-playbook playbook.yml --tags set_fact
-$ ansible-playbook playbook.yml --tags include_vars
-$ ansible-playbook playbook.yml --tags block
-$ ansible-playbook playbook.yml --tags include_role
-$ ansible-playbook playbook.yml --tags role
-----
-
-For inventory and playbook vars files, comment out or delete only the `color:` line, then run `ansible-playbook playbook.yml` again. Change one source at a time so the next winner is clear.
+Scoped sources (block / task vars, role params, `include_role` params) are commented in `playbook.yml`. Uncomment one when you reach that layer; those debugs also use a `when` so they print only for their expected color (`light-fuchsia`, `green`, `cyan`).
 
 .Where was `color` found?
 [cols="1,3,2",options="header"]
@@ -348,9 +338,20 @@ For inventory and playbook vars files, comment out or delete only the `color:` l
 
 |1 | |
 |2 | |
+|3 | |
+|4 | |
+|5 | |
+|6 | |
+|7 | |
+|8 | |
+|9 | |
+|10 | |
+|11 | |
+|12 | |
 |===
 
-TIP: Extra vars (`-e`) always win. Block and task vars, role params, and `include_role` params only apply inside that scope — that is why those demos use their own tagged debug.
+TIP: Extra vars (`-e`) always win. Block, task, and role-param values exist only inside that
+scope — that is why those demos stay commented until you need them.
 
 == Clean up
 

@@ -1,10 +1,11 @@
 ---
 # Variable precedence practice.
-# By default only "Current color" prints (plus any role task not tagged never).
-# Higher / scoped sources are tagged [never, <name>]: comment them out, remove
-# "never", or run with --tags <name> to bring them into the play.
+# Each "Current color" task runs only when `color` equals that source's value,
+# so one task prints per run. Comment out the winning source (or its color: line),
+# run again, and record the next winner in the table.
 - name: Variable precedence practice
-  hosts: node1
+  hosts: localhost
+  connection: local
   gather_facts: false
 
   vars:
@@ -15,40 +16,93 @@
 
   roles:
     - role: common
+      # Uncomment to demo role params (common role prints only when color is green):
       color: "green"
 
   tasks:
 
-    - name: Current color
-      ansible.builtin.debug:
-        msg: "{{ color }}"
-      tags:
-        - always
+    # --- Scoped demos: uncomment one at a time when you reach that layer ---
 
     - name: Block and task vars
-      tags: [never, block]
       vars:
         color: "light-violet"
       block:
-        - name: Current color inside block
+        - name: Current color (task vars)
           ansible.builtin.debug:
             msg: "{{ color }}"
           vars:
             color: "light-fuchsia"
-
-    - name: Load variables from a file at runtime
-      ansible.builtin.include_vars:
-        file: included_vars.yml
-      tags: [never, include_vars]
-
-    - name: set_fact stores color on the host for the rest of the run
-      ansible.builtin.set_fact:
-        color: "magenta"
-      tags: [never, set_fact]
+          when: color == 'light-fuchsia'
 
     - name: include_role parameters apply inside the included role
       ansible.builtin.include_role:
         name: simple
       vars:
         color: "cyan"
-      tags: [never, include_role]
+
+    # --- Play-scoped overrides (comment out to peel the chain) ---
+
+    - name: Load variables from a file at runtime
+      ansible.builtin.include_vars:
+        file: included_vars.yml
+
+    - name: set_fact stores color on the host for the rest of the run
+      ansible.builtin.set_fact:
+        color: "magenta"
+
+    # --- Only the task whose expected color matches will print ---
+
+    - name: Current color (extra vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'red'
+
+    - name: Current color (set_fact)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'magenta'
+
+    - name: Current color (include_vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'light-orange'
+
+    - name: Current color (role vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'light-purple'
+
+    - name: Current color (play vars_files)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'light-yellow'
+
+    - name: Current color (play vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'yellow'
+
+    - name: Current color (playbook host_vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'light-blue'
+
+    - name: Current color (playbook group_vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'light-gray'
+
+    - name: Current color (inventory host_vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'violet'
+
+    - name: Current color (inventory group_vars)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'dark-gray'
+
+    - name: Current color (role defaults)
+      ansible.builtin.debug:
+        msg: "{{ color }}"
+      when: color == 'light-red'
