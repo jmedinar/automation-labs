@@ -39,6 +39,6 @@ create_file "roles/simple/defaults/main.yml"
 create_file "roles/simple/vars/main.yml"
 
 # Download playbooks
-curl -o roles/common/common.yml https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/common.yml
-curl -o roles/simple/simple.yml https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/simple.yml
+curl -o roles/common/tasks/main.yml https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/common.yml
+curl -o roles/simple/tasks/main.yml https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/simple.yml
 curl -o playbook.yml https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/playbook.yml
