@@ -3,7 +3,6 @@
 
 A collection packages modules, plugins, roles, and documentation under one namespace. In this lab you look at the collections already on your control node, learn where Ansible searches for them, and then build your own collection `local.colors`. It holds the `blue` test plugin from Lab 21 and a small role. You package it as a tarball and install it somewhere else. Everything stays on the control node: nothing is downloaded.
 
-*Book:* Chapter 19. Collections (19.1-19.6) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 50 minutes
 
@@ -112,7 +111,7 @@ host_key_checking = false
 collections_path = ./collections:~/.ansible/collections:/usr/share/ansible/collections
 ----
 
-IMPORTANT: A project `ansible.cfg` *replaces* `~/.ansible.cfg` completely (Book 6.1). That is why the inventory and SSH key settings are repeated here.
+IMPORTANT: A project `ansible.cfg` *replaces* `~/.ansible.cfg` completely. That is why the inventory and SSH key settings are repeated here.
 
 [source,shell]
 ----
@@ -328,7 +327,7 @@ collections:
     version: '>=1.0.0,<2.0.0'
 ----
 
-NOTE: Optional, needs internet: `ansible-galaxy collection install community.postgresql -p ./collections` and `ansible-galaxy collection download -r requirements.yml -p ./offline` (for air-gapped systems). Installation sources and their order are set in the `[galaxy]` section with `server_list` and one `[galaxy_server.<name>]` section per source (Book 19.5).
+NOTE: Optional, needs internet: `ansible-galaxy collection install community.postgresql -p ./collections` and `ansible-galaxy collection download -r requirements.yml -p ./offline` (for air-gapped systems). Installation sources and their order are set in the `[galaxy]` section with `server_list` and one `[galaxy_server.<name>]` section per source.
 
 == Exercise 7: Reject a module for the project
 
@@ -384,9 +383,9 @@ hi
 
 [IMPORTANT]
 ====
-The book's listing needs three corrections for ansible-core 2.20:
+The listing needs three corrections for ansible-core 2.20:
 
-* The setting lives in the `[defaults]` section (the book prints `[default]`).
+* The setting lives in the `[defaults]` section.
 * The list key is `module_rejectlist`. The old name `module_blacklist` now crashes every Ansible command with `KeyError: 'module_rejectlist'`.
 * Entries are matched by exact name: `ansible.builtin.shell` blocks only the FQCN and `shell` blocks only the short name. List both.
 ====

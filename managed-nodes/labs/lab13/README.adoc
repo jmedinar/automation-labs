@@ -1,11 +1,8 @@
 = Lab 13: Registered Results, Lookups and Environment
 :icons: font
 
-Tasks return data. In this lab you save that data with `register`, read single fields from it, and
-use it to decide what runs next. Then you read data from the control node with lookups and pass
-environment variables to modules on the managed nodes, for one task or for good.
+Tasks return data. In this lab you save that data with `register`, read single fields from it, and use it to decide what runs next. Then you read data from the control node with lookups and pass environment variables to modules on the managed nodes, for one task or for good.
 
-*Book:* Chapter 9. Variables (9.5 Registering task results, 9.6 Lookups and external data, 9.7 Environment variables) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 45 minutes
 
@@ -22,15 +19,13 @@ environment variables to modules on the managed nodes, for one task or for good.
 
 [source,shell]
 ----
-nodectl start general
-nodectl status
-mkdir -p ~/lab13 && cd ~/lab13
-ansible managed -m ansible.builtin.ping
+$ nodectl start general
+$ mkdir -p ~/lab13 && cd ~/lab13
 ----
 
 == Exercise 1: Register a result
 
-Type the book's example (9.5). It runs on the control node.
+Type the example. It runs on the control node.
 
 .registering.yml
 [source,yaml]

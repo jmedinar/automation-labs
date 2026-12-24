@@ -1,9 +1,8 @@
 = Lab 24: Capstone: A Multi-Distribution Web Service
 :icons: font
 
-This capstone puts the whole book together. You build one project that deploys a small web service to four different Linux distributions: Fedora, CentOS Stream, Ubuntu, and openSUSE. You get the requirements, the project skeleton, and the key snippets. Writing the rest is up to you. When you finish, one command configures all four nodes, a second run changes nothing, and `ansible-lint` reports no failures.
+You build one project that deploys a small web service to four different Linux distributions: Fedora, CentOS Stream, Ubuntu, and openSUSE. You get the requirements, the project skeleton, and the key snippets. Writing the rest is up to you. When you finish, one command configures all four nodes, a second run changes nothing, and `ansible-lint` reports no failures.
 
-*Book:* Chapters 4-20 (inventories, configuration, playbooks, variables, facts, handlers, conditionals and loops, Vault, templates, roles, filters, performance) +
 *Environment:* mixed (fedora, centos, ubuntu, opensuse) +
 *Time:* about 2-3 hours
 
@@ -94,7 +93,7 @@ roles_path = roles
 vault_password_file = ~/.vault-pass-lab24
 ----
 
-IMPORTANT: This file *replaces* `~/.ansible.cfg` (Book 6.1). Without `private_key_file` your SSH logins fail.
+IMPORTANT: This file *replaces* `~/.ansible.cfg`. Without `private_key_file` your SSH logins fail.
 
 Create the vault password file *before* you run anything, or every command warns that it is missing. Keep it out of the project directory and never commit it:
 
@@ -161,7 +160,7 @@ supported_os_families:
   - Suse
 ----
 
-`admin_password_hash` points to `vault_admin_password_hash`. That way everyone can see _which_ variables exist, but only the vault holds the value (Book 13.3). Create a SHA-512 hash and put it in the vault:
+`admin_password_hash` points to `vault_admin_password_hash`. That way everyone can see _which_ variables exist, but only the vault holds the value. Create a SHA-512 hash and put it in the vault:
 
 [source,shell]
 ----
@@ -193,7 +192,7 @@ The first command prints `$ANSIBLE_VAULT;1.1;AES256`. Ansible decrypts the file 
 web_banner: "Served by the Debian family"
 ----
 
-`web_banner` gets a default in the `web` role. The host variable for `ubuntu` must win (Book 9.4: inventory host variables beat role defaults).
+`web_banner` gets a default in the `web` role. The host variable for `ubuntu` must win.
 
 == Step 4: The common role
 

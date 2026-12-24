@@ -6,7 +6,6 @@ memory, and much more. They become really useful when the nodes are different, s
 node per Linux distribution. You dump facts, compare them, gather only what you need, read the facts
 of another host, and write your own custom facts onto the nodes with Ansible.
 
-*Book:* Chapter 10. Facts (10.1 to 10.6) +
 *Environment:* mixed (fedora, centos, ubuntu, opensuse) +
 *Time:* about 45 minutes
 
@@ -238,7 +237,7 @@ With `--limit fedora`, Ansible never gathered facts on `ubuntu`, so `hostvars['u
 == Exercise 5: Custom facts
 
 Custom facts live on the managed node in `/etc/ansible/facts.d/`, and every file name ends in `.fact`
-(10.5). Type both files from the book next to your playbook. The script uses `/usr/bin/python3`,
+. Type both files next to your playbook. The script uses `/usr/bin/python3`,
 which exists on all four nodes.
 
 .settings.fact

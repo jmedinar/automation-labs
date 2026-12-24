@@ -3,7 +3,6 @@
 
 Plugins are Python code that runs on the control node and extends Ansible. In this lab you call lookup plugins with `lookup` and `query`, read remote files the right way with `slurp`, handle lookup errors, write your own test plugin, and combine a lookup with `delegate_to` to create users with hashed passwords.
 
-*Book:* Chapter 18. Plugins (18.1-18.3, 18.6-18.8) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 45 minutes
 
@@ -34,7 +33,7 @@ ansible-doc -t lookup ansible.builtin.file
 ansible-doc -t test -l | wc -l
 ----
 
-NOTE: The book also shows the `url` lookup (reads a web page) and the `kubernetes.core.k8s` lookup (reads a cluster). They need outside services, so this lab skips them. They are called exactly like the lookups below.
+NOTE: The `url` lookup (reads a web page) and the `kubernetes.core.k8s` lookup (reads a cluster). They need outside services, so this lab skips them. They are called exactly like the lookups below.
 
 == Exercise 1: lookup versus query
 

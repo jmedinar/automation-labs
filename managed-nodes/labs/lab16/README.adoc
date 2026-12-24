@@ -3,7 +3,6 @@
 
 Real fleets mix distributions, so one playbook must make decisions: `when` decides whether a task runs, and `loop` runs one task for many items. You use the `mixed` environment, one node per distribution, so the conditions have something real to decide.
 
-*Book:* Chapter 12. Conditionals and loops (12.1 and 12.2) +
 *Environment:* mixed (fedora, centos, ubuntu, opensuse) +
 *Time:* about 50 minutes
 
@@ -31,7 +30,7 @@ Remember: `when` is already a Jinja2 expression. Write variable names without `{
 
 == Exercise 1: when basics
 
-This play runs on the control node, so you can focus on the syntax. The table of operators in book section 12.1.5 is all here.
+This play runs on the control node, so you can focus on the syntax.
 
 .when-basics.yml
 [source,yaml]

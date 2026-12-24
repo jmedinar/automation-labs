@@ -3,7 +3,6 @@
 
 Ansible reads exactly *one* configuration file per run, and never merges several. In this lab you write the same settings with different values into the global file, your home file, and a project file. The color of the output and the remote user show you which file won. Then you override the file with environment variables, command-line options, and inventory variables.
 
-*Book:* Chapter 6. Ansible configuration (6.1-6.3), Chapter 3.10 +
 *Environment:* lab4 (node1, Fedora; the inventory has no `ansible_user` on purpose) +
 *Time:* about 40 minutes
 
@@ -69,11 +68,11 @@ $ whoami
 ----
 
 .Check your work
-With nothing set, Ansible uses your *local* account name but reports *None* (book 3.8). The lab account on the node is also `student`, *so it works by coincidence*.
+With nothing set, Ansible uses your *local* account name but reports *None*. The lab account on the node is also `student`, *so it works by coincidence*.
 
 == Exercise 2: The global file, /etc/ansible/ansible.cfg
 
-`ansible-config init` prints a complete file to the terminal. `--disabled` comments out every line, so you can enable only the settings you want (book 6.3). Write it to the global location:
+`ansible-config init` prints a complete file to the terminal. `--disabled` comments out every line, so you can enable only the settings you want. Write it to the global location:
 
 [source,shell]
 ----
@@ -111,7 +110,7 @@ $ ansible --version | grep 'config file'
 $ ansible managed -m ansible.builtin.ping
 ----
 
-The ping is trying to log in as `root`, which does not trust your key. `-u student` on the command line beats `remote_user` from the file (book 6.2).
+The ping is trying to log in as `root`, which does not trust your key. `-u student` on the command line beats `remote_user` from the file.
 
 [source,shell]
 ----
@@ -177,7 +176,7 @@ $ ansible --version | grep 'config file'
 $ ansible managed -m ansible.builtin.ping
 ----
 
-The project file *replaced* `~/.ansible.cfg` completely, so Ansible lost the inventory, the key, and the remote user (book 6.1). Without an `inventory` setting, Ansible falls back to the built-in default, `/etc/ansible/hosts`, which has no `managed` group. Add what this project needs:
+The project file *replaced* `~/.ansible.cfg` completely, so Ansible lost the inventory, the key, and the remote user. Without an `inventory` setting, Ansible falls back to the built-in default, `/etc/ansible/hosts`, which has no `managed` group. Add what this project needs:
 
 Complete the ansible.cfg file with the missing keys:
 
@@ -254,7 +253,7 @@ $ ansible managed -m ansible.builtin.ping
 
 == Exercise 7: What overrides the file
 
-For one setting, Ansible uses the first source that defines it: a keyword or inventory variable, then a command-line option, then an environment variable, then the configuration file, then the built-in default (book 6.2). Prove it with the remote user. Use the project directory, where the file says `remote_user = student`:
+For one setting, Ansible uses the first source that defines it: a keyword or inventory variable, then a command-line option, then an environment variable, then the configuration file, then the built-in default. Prove it with the remote user. Use the project directory, where the file says `remote_user = student`:
 
 [source,shell]
 ----

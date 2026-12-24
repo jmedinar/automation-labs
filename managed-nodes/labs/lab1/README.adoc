@@ -1,9 +1,8 @@
 = Lab 1: Installing Ansible
 :icons: font
 
-Your control node already has Ansible, because the lab setup installed it. In this lab you install Ansible yourself on three clean machines, using every method from the book: the distribution package manager, pipx, and pip. You finish knowing which method gives which version, and how to find out which `ansible` your shell is running.
+Your control node already has Ansible, because the lab setup installed it. In this lab you install Ansible yourself on three clean machines, using the distribution package manager, pipx, and pip. You finish knowing which method gives which version, and how to find out which `ansible` your shell is running.
 
-*Book:* Chapter 2. Installing Ansible (2.1-2.5) +
 *Environment:* lab1 (fedora, ubuntu, opensuse: clean nodes, no Ansible) +
 *Time:* about 20 minutes
 
@@ -36,7 +35,7 @@ TIP: Keep two terminals open: one on the control node and one on the lab node. T
 
 == Exercise 1: Fedora with dnf
 
-The package manager is the simplest method. The versions come from the distribution repositories, and `dnf upgrade` keeps them up to date (book 2.2).
+The package manager is the simplest method. The versions come from the distribution repositories, and `dnf upgrade` keeps them up to date.
 
 On the *fedora* node:
 
@@ -72,7 +71,7 @@ sudo dnf remove -y ansible ansible-core
 
 == Exercise 2: Fedora with pipx
 
-pipx installs a Python application into its own virtual environment under your home directory, and puts its commands on your PATH in `~/.local/bin`. It needs no root access and cannot break the system Python (book 2.1).
+pipx installs a Python application into its own virtual environment under your home directory, and puts its commands on your PATH in `~/.local/bin`. It needs no root access and cannot break the system Python.
 
 [source,shell]
 ----
@@ -90,7 +89,7 @@ Exit the node (ctrl+d) or type `exit`:
 
 == Exercise 4: Ubuntu with apt, the PPA, and pipx
 
-Log in to the Ubuntu node. Ubuntu starts with an empty package cache, so refresh it first (book 2.3):
+Log in to the Ubuntu node. Ubuntu starts with an empty package cache, so refresh it first:
 
 [source,shell]
 ----
@@ -114,7 +113,7 @@ Exit the node (ctrl+d) or type `exit`:
 
 == Exercise 5: openSUSE with zypper
 
-On openSUSE the method is the same with zypper (book 2.4). pip and pipx are packaged for a specific Python version, so their names include it:
+On openSUSE the method is the same with zypper. pip and pipx are packaged for a specific Python version, so their names include it:
 
 [source,shell]
 ----

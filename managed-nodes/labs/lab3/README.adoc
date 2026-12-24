@@ -3,7 +3,6 @@
 
 This lab uses 13 Linux servers, spread over four environments, three application tiers, and multiple distributions with *no inventory*. You will write an inventory file that lists the hosts, groups, parent groups, ranges, variables, `group_vars/` and `host_vars/`, a YAML version, and computed groups. At the end, you will add a monitoring server that is not in any inventory at runtime and work on it.
 
-*Book:* Chapter 5. Inventories (5.1-5.5, 5.7), Chapter 3.9 +
 *Environment:* lab3 (13 nodes: Fedora, Ubuntu, openSUSE, CentOS Stream; no inventory provided) +
 *Time:* about 60 minutes
 
@@ -50,7 +49,7 @@ NOTE: *DO NOT* include `prod-monitor` in any inventory you write. Exercise 8 add
 
 == Exercise 1: Discover the servers with a host list
 
-An inventory source can be a comma-separated list of hosts. It must contain a comma, even for a single host (book 5.1).
+An inventory source can be a comma-separated list of hosts. It must contain a comma, even for a single host.
 
 We will use a host list and the `ansible.builtin.setup` module to find out which distribution each server runs, and complete the last column of the table:
 
@@ -95,7 +94,7 @@ Verify the inventory file is valid:
 $ ansible-inventory -i inventory.ini --graph
 ----
 
-Ansible creates `all` and `ungrouped` for you, so never write `[all]` or `[ungrouped]` yourself. `[all:vars]` is allowed, because it sets variables for a group that already exists (book 5.2, 5.4).
+Ansible creates `all` and `ungrouped` for you, so never write `[all]` or `[ungrouped]` yourself. `[all:vars]` is allowed, because it sets variables for a group that already exists.
 
 Now, test the inventory by pinging all the servers:
 
@@ -166,7 +165,7 @@ qa-frontend
 stage-database
 ----
 
-Now, build parent groups. A parent group lists *groups*, not hosts (book 5.4):
+Now, build parent groups. A parent group lists *groups*, not hosts:
 
 [source,ini]
 ----
@@ -202,7 +201,7 @@ $ ansible debian -i inventory.ini -m ansible.builtin.command -a 'grep PRETTY_NAM
 
 == Exercise 5: Variables, from the inventory file to directories
 
-Variables written on a host line apply to that host only. A `[group-name:vars]` section applies to every host in the group (book 5.2). Edit `inventory.ini`: give each host its address, and set group variables for the environments. For example:
+Variables written on a host line apply to that host only. A `[group-name:vars]` section applies to every host in the group. Edit `inventory.ini`: give each host its address, and set group variables for the environments. For example:
 
 [source,ini]
 ----
@@ -242,7 +241,7 @@ When an inventory becomes mostly variables, move them into an external directory
 mkdir -p group_vars host_vars
 ----
 
-The file name is the group or host name (book 5.2.1). Move the production variables out of the INI file:
+The file name is the group or host name. Move the production variables out of the INI file:
 
 .group_vars/production.yml
 [source,yaml]
@@ -307,7 +306,7 @@ $ ansible-inventory -i inventory-dev.yml --graph
 $ ansible development -i inventory-dev.yml -m ansible.builtin.ping
 ----
 
-Ansible can merge several sources: repeat `-i`, or point at a directory, which is loaded in file-name order (book 5.1.2). Build a directory inventory:
+Ansible can merge several sources: repeat `-i`, or point at a directory, which is loaded in file-name order. Build a directory inventory:
 
 [source,shell]
 ----
@@ -319,7 +318,7 @@ $ ansible-inventory -i inventory --graph
 
 == Exercise 8: Add the monitoring server at runtime
 
-`prod-monitor` is in none of your inventories. Ansible reads the inventory once, at the start of the run. `ansible.builtin.add_host` adds a host to the *in-memory* inventory, so later plays in the same run can target it (book 5.5.5). Create the playbook:
+`prod-monitor` is in none of your inventories. Ansible reads the inventory once, at the start of the run. `ansible.builtin.add_host` adds a host to the *in-memory* inventory, so later plays in the same run can target it. Create the playbook:
 
 .monitoring.yml
 [source,yaml]
@@ -370,7 +369,7 @@ $ ansible-inventory -i inventory.ini --graph monitoring
 
 == Exercise 9: Computed groups with the constructed plugin
 
-Your host names already encode the environment and the tier. The `ansible.builtin.constructed` plugin adds groups and variables from Jinja2 expressions on top of the hosts that another source loaded (book 5.5.7.2). Add it to the directory inventory. The `02-` prefix makes it load after the static file:
+Your host names already encode the environment and the tier. The `ansible.builtin.constructed` plugin adds groups and variables from Jinja2 expressions on top of the hosts that another source loaded. Add it to the directory inventory. The `02-` prefix makes it load after the static file:
 
 .inventory/02-constructed.yml
 [source,yaml]

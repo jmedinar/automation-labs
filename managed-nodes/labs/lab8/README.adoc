@@ -5,7 +5,6 @@ Every play and every ad hoc command starts with a host pattern. In this lab you 
 
 To make this exploration agile we will use `--limit` to show the match with a simple playbook.
 
-*Book:* Chapter 5.3 Limiting hosts and Chapter 7. Targeting (7.1, 7.2) +
 *Environment:* lab8
 *Time:* about 40 minutes
 

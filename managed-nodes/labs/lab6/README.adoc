@@ -4,7 +4,6 @@
 An ad hoc command runs one module against a host pattern without writing a playbook. It is the fastest way to check the nodes, gather a quick answer, or make a one-off change. In this lab you
 run the most common modules from the command line and watch idempotence at work.
 
-*Book:* Chapter 4. First Playbook and Ad-Hoc Commands (4.2) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 40 minutes
 

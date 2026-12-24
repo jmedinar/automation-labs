@@ -3,7 +3,6 @@
 
 Handlers run only when a task reports `changed`, so a service restarts only when its configuration really changed. In this lab you notify handlers in several ways, decide what counts as a failure or a change, and recover from failures with blocks.
 
-*Book:* Chapter 11. Handlers and error handling (11.1 to 11.3) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 45 minutes
 
@@ -27,7 +26,7 @@ ansible managed -m ansible.builtin.ping
 
 Every node answers `pong`. Run all the commands of this lab from `~/lab15`.
 
-NOTE: The book restarts `httpd` with a full `httpd.conf`. Here you write a small drop-in file, `/etc/httpd/conf.d/lab.conf`, with the `content:` option of the `copy` module, so there is nothing to download.
+NOTE: Here you write a small drop-in file, `/etc/httpd/conf.d/lab.conf`, with the `content:` option of the `copy` module, so there is nothing to download.
 
 == Exercise 1: A handler that restarts httpd
 

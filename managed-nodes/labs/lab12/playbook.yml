@@ -1,8 +1,4 @@
 ---
-# Variable precedence practice.
-# Each "Current color" task runs only when `color` equals that source's value,
-# so one task prints per run. Comment out the winning source (or its color: line),
-# run again, and record the next winner in the table.
 - name: Variable precedence practice
   hosts: localhost
   connection: local
@@ -15,8 +11,8 @@
     - varfile.yml
 
   roles:
-    - role: common
       # Uncomment to demo role params (common role prints only when color is green):
+    - role: common
       color: "green"
 
   tasks:
@@ -45,10 +41,6 @@
     - name: Load variables from a file at runtime
       ansible.builtin.include_vars:
         file: included_vars.yml
-
-    - name: set_fact stores color on the host for the rest of the run
-      ansible.builtin.set_fact:
-        color: "magenta"
 
     # --- Only the task whose expected color matches will print ---
 

@@ -4,7 +4,6 @@
 This lab turns a shell script into a playbook twice: first the naive way, then "the Ansible way". Then you look at how plays are structured (names, multiple plays, the order of operations) and
 at every tool that checks a playbook before it changes a node.
 
-*Book:* Chapter 8. Playbooks (introduction, 8.1, 8.4) and Appendix B +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 50 minutes
 
@@ -225,7 +224,7 @@ Then lint the playbook:
 $ ansible-lint apache-setup-enhanced.yml
 ----
 
-TIP: Names document the play and appear in the output; Make them unique, capitalized, and start them with a verb. Variables in names are resolved only when they are known at that moment. Type the book's example:
+TIP: Names document the play and appear in the output; Make them unique, capitalized, and start them with a verb. Variables in names are resolved only when they are known at that moment.
 
 == Exercise 5: Verbosity and debugging
 

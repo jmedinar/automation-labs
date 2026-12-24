@@ -3,7 +3,6 @@
 
 Real projects split their automation into several files. In this lab you learn where Ansible looks for a relative path, glue playbooks together with `import_playbook`, `import_tasks` and `include_tasks`. You finish with one task file that installs any service you pass to it.
 
-*Book:* Chapter 8. Playbooks (8.3 Project layout and reuse) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 45 minutes
 

@@ -10,6 +10,7 @@ echo "[defaults]
 inventory = inventory
 roles_path = roles
 host_key_checking = false
+display_skipped_hosts = false
 interpreter_python = auto_silent" > ansible.cfg
 
 echo "Creating the inventory files..."

@@ -4,7 +4,6 @@
 Logging in and becoming root are two separate steps. In this lab you turn privilege escalation on from every place Ansible accepts it, prove which one wins, and then use the play keywords that
 change how a play runs: failure handling, batches, host order, throttling, and strategies.
 
-*Book:* Chapter 8. Playbooks (8.2 Privilege and behavior directives) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 50 minutes
 

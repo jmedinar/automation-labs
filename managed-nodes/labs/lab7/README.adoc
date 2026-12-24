@@ -4,7 +4,6 @@
 An ad hoc command does one thing once. A playbook describes the state you want and can be run again and again. In this lab you write your first playbook, read its output, run it twice to see
 idempotence, break it on purpose to learn the error messages, and finally reverse it.
 
-*Book:* Chapter 4. First Playbook and Ad-Hoc Commands (4.1) and Chapter 3.12 Desired state +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 35 minutes
 

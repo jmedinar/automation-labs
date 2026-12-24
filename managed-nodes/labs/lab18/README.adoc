@@ -3,7 +3,6 @@
 
 The `copy` module places a fixed file. The `template` module renders a Jinja2 file on the control node first, with variables, facts, loops, and conditions, and then copies the result. In this lab you write templates for a message of the day, a report, an application configuration, and a hosts file built from the inventory.
 
-*Book:* Chapter 14. Templates (14.1 to 14.6) and Appendix C +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 45 minutes
 
@@ -29,7 +28,7 @@ ansible managed -m ansible.builtin.ping
 
 == Exercise 1: A project ansible.cfg and a first template
 
-The book sets a custom `ansible_managed` banner in `ansible.cfg`. A project `ansible.cfg` *replaces* `~/.ansible.cfg` entirely (book 6.1), so copy the settings this lab still needs.
+A project `ansible.cfg` *replaces* `~/.ansible.cfg` entirely, so copy the settings this lab still needs.
 
 .ansible.cfg
 [source,ini]

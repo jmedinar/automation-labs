@@ -4,7 +4,6 @@
 Variables make one playbook fit many hosts. In this lab you use simple values, lists, and dictionaries, put variables in the inventory and in `group_vars/` and `host_vars/`, pass them on the
 command line, read the magic variables Ansible sets for you, and finally build the precedence project to watch one variable win over all the others.
 
-*Book:* Chapter 9. Variables (9.1 to 9.4) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 60 minutes
 
@@ -263,95 +262,77 @@ Ansible sets some variables for you.
 $ ansible-playbook -i inventory magic.yml --limit 'node1,node3'
 ----
 
-== Exercise 5: Understanding variable precedence
+// == Exercise 5: Understanding variable precedence
 
-The same variable `color` is defined in many places. Each run should print *one* winning
-value so you can record where it came from, then peel that source away and see what wins next.
+// The same variable `color` is defined in many places. Each run should print *one* winning
+// value so you can record where it came from, then peel that source away and see what wins next.
 
-Initialize the lab12 directory and create the files:
+// Initialize the lab12 directory and create the files:
 
-[source,shell]
-----
-$ curl -s https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/init-lab12.sh | bash
-----
+// [source,shell]
+// ----
+// $ curl -s https://raw.githubusercontent.com/jmedinar/automation-labs/refs/heads/main/managed-nodes/labs/lab12/init-lab12.sh | bash
+// ----
 
-Then use the `tree` command to verify your structure looks like this:
+// Then use the `tree` command to verify your structure looks like this:
 
-[source,shell]
-----
-$ tree
-.
-├── ansible.cfg
-├── group_vars
-│   └── web.yml
-├── host_vars
-│   ├── node1.yml
-│   └── node2.yml
-├── included_vars.yml
-├── inventory
-│   ├── group_vars
-│   │   └── web
-│   ├── hosts
-│   └── host_vars
-│       ├── node1
-│       └── node2
-├── playbook.yml
-├── roles
-│   ├── common
-│   │   ├── defaults
-│   │   │   └── main.yml
-│   │   ├── tasks
-│   │   │   └── main.yml
-│   │   └── vars
-│   │       └── main.yml
-│   └── simple
-│       ├── defaults
-│       │   └── main.yml
-│       ├── tasks
-│       │   └── main.yml
-│       └── vars
-│           └── main.yml
-└── varfile.yml
-----
+// [source,shell]
+// ----
+// $ tree
+// .
+// ├── ansible.cfg
+// ├── group_vars
+// │   └── web.yml
+// ├── host_vars
+// │   ├── node1.yml
+// │   └── node2.yml
+// ├── included_vars.yml
+// ├── inventory
+// │   ├── group_vars
+// │   │   └── web
+// │   ├── hosts
+// │   └── host_vars
+// │       ├── node1
+// │       └── node2
+// ├── playbook.yml
+// ├── roles
+// │   ├── common
+// │   │   ├── defaults
+// │   │   │   └── main.yml
+// │   │   ├── tasks
+// │   │   │   └── main.yml
+// │   │   └── vars
+// │   │       └── main.yml
+// │   └── simple
+// │       ├── defaults
+// │       │   └── main.yml
+// │       ├── tasks
+// │       │   └── main.yml
+// │       └── vars
+// │           └── main.yml
+// └── varfile.yml
+// ----
 
-List every place `color` is set:
+// List every place `color` is set:
 
-[source,shell]
-----
-$ find . -type f -exec grep -H color {} \;
-----
+// [source,shell]
+// ----
+// $ find . -type f -exec grep -H 'color:' {} \;
+// ----
 
-Open `playbook.yml`. Several *Current color (...)* tasks each have a `when: color == '...'` condition. Only the task whose expected value matches the winner runs, so you see one color per play. Start at the top of the chain, fill the table, then comment out that source (or its `color:` line) and run again.
+// The `playbook.yml` prints first the task whose expected value matches the winner, then the next task whose expected value matches the winner, and so on. Start at the top of the chain, then comment out that source and run again.
 
-[source,shell]
-----
-$ ansible-playbook playbook.yml -e color=red
-$ ansible-playbook playbook.yml
-----
+// IMPORTANT: In some cases you will see multiple tasks printing a color, focus on the first one.
 
-Scoped sources (block / task vars, role params, `include_role` params) are commented in `playbook.yml`. Uncomment one when you reach that layer; those debugs also use a `when` so they print only for their expected color (`light-fuchsia`, `green`, `cyan`).
+// [source,shell]
+// ----
+// $ ansible-playbook playbook.yml -e color=red
+// $ ansible-playbook playbook.yml
+// ----
 
-.Where was `color` found?
-[cols="1,3,2",options="header"]
-|===
-|Step |Source (file, keyword, or flag) |Color
+// Scoped sources (block / task vars, role params, `include_role` params) are commented in `playbook.yml`. Uncomment one when you reach that layer; those debugs also use a `when` so they print only for their expected color (`light-fuchsia`, `green`, `cyan`).
 
-|1 | |
-|2 | |
-|3 | |
-|4 | |
-|5 | |
-|6 | |
-|7 | |
-|8 | |
-|9 | |
-|10 | |
-|11 | |
-|12 | |
-|===
-
-TIP: Extra vars (`-e`) always win. Block, task, and role-param values exist only inside that
-scope — that is why those demos stay commented until you need them.
+// TIP: Extra vars (`-e`) always win. Block, task, and role-param values exist only inside that scope — that is why those demos stay commented until you need them.
 
 == Clean up
 

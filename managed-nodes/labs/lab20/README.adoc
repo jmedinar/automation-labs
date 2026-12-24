@@ -3,7 +3,6 @@
 
 Filters transform a value (`{{ value | filter }}`) and tests answer a true or false question about a value (`value is test`). Both run on the control node while Ansible templates a task. In this lab you build a small playground of playbooks, predict each result before you run it, and finish with a quiz that checks your predictions with `ansible.builtin.assert`.
 
-*Book:* Chapter 16. Filters and Chapter 17. Tests (all sections) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 60 minutes
 
@@ -193,7 +192,7 @@ ok: [localhost] => {
 }
 ----
 
-NOTE: `regex_search` returns `null` (None) when nothing matches. `null` is a defined value, so a plain `default('Elephant')` is *not* applied: you get `null`, exactly as the book warns. Only `default('Elephant', true)` treats the empty result as missing.
+NOTE: `regex_search` returns `null` (None) when nothing matches. `null` is a defined value, so a plain `default('Elephant')` is *not* applied: you get `null`. Only `default('Elephant', true)` treats the empty result as missing.
 
 .Check your work
 * `'cmVkaGF0' | b64decode` prints `redhat`. Encoding is not encryption: anyone can decode it.
@@ -249,7 +248,7 @@ ansible-playbook numbers.yml
 "msg": [ 1.2920296742201791, 8.0, 2.0, 5, 1.03 ]
 ----
 
-NOTE: The book shows `'' | bool` and `None | bool`. ansible-core 2.20 still returns `false` for them but prints a deprecation warning: from 2.23 only real boolean words (`yes`, `no`, `true`, `off`, `1`, ...) are accepted. Test for empty values with `is falsy` (Exercise 6) instead.
+NOTE: ansible-core 2.20 still returns `false` for them but prints a deprecation warning: from 2.23 only real boolean words (`yes`, `no`, `true`, `off`, `1`, ...) are accepted. Test for empty values with `is falsy` (Exercise 6) instead.
 
 == Exercise 4: Lists and dictionaries
 

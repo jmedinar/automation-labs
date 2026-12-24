@@ -3,7 +3,6 @@
 
 Ansible logs in to managed nodes with SSH, the same way you do. Every other lab node already trusts your lab key, but `server1` in this lab does not. You create a key pair and install the public key on the node in two ways: with `ssh-copy-id` and by hand. Then you point Ansible at the key, and finally let Ansible install a key for you.
 
-*Book:* Chapter 3. Ansible Architecture (3.3, 3.4, 3.8) +
 *Environment:* lab2 (server1, Fedora, starts without your SSH key) +
 *Time:* about 40 minutes
 
@@ -31,11 +30,11 @@ $ ansible-inventory --graph
 $ ansible managed -m ansible.builtin.ping
 ----
 
-`UNREACHABLE` means Ansible never got as far as running the module (book 3.12). The SSH login failed.
+`UNREACHABLE` means Ansible never got as far as running the module. The SSH login failed.
 
 == Exercise 1: Log in with a password
 
-Log in by hand first. The first connection to a new host asks you to confirm its fingerprint (book 3.8):
+Log in by hand first. The first connection to a new host asks you to confirm its fingerprint:
 
 [source,shell]
 ----
@@ -66,7 +65,7 @@ $ exit
 
 == Exercise 2: Create a key pair
 
-Create a key that is used only for this lab. `-N ""` sets an empty passphrase, so Ansible can use the key without asking (book 3.8):
+Create a key that is used only for this lab. `-N ""` sets an empty passphrase, so Ansible can use the key without asking:
 
 [source,shell]
 ----
@@ -135,7 +134,7 @@ $ ansible -i inventory.ini managed -m ansible.builtin.command -a whoami --become
 ----
 
 .Check your work
-Logging in (`student`) and privilege escalation (`--become`, which makes you `root` through sudo) are two separate steps (book 3.8). Here sudo needs no password. When a server asks for one, add `-K` (`--ask-become-pass`).
+Logging in (`student`) and privilege escalation (`--become`, which makes you `root` through sudo) are two separate steps. Here sudo needs no password. When a server asks for one, add `-K` (`--ask-become-pass`).
 
 == Exercise 5: A recreated server has a new host key
 
@@ -227,7 +226,7 @@ $ ansible managed -k -m ansible.posix.authorized_key \
 $ ansible managed -m ansible.builtin.ping
 ----
 
-Run the `authorized_key` command once more. It reports `SUCCESS` with `"changed": false`, because the key is already there. That is desired state (book 3.12), while `cat >> authorized_keys` in Exercise 6 added a duplicate every time.
+Run the `authorized_key` command once more. It reports `SUCCESS` with `"changed": false`, because the key is already there. That is desired state, while `cat >> authorized_keys` in Exercise 6 added a duplicate every time.
 
 NOTE: The `lookup` runs on the control node and reads your local public key file. Lookups are covered in Lab 13.
 

@@ -3,7 +3,6 @@
 
 Ansible works on several hosts at once, and many small settings decide how fast a run finishes and how many hosts it touches at the same time. In this lab you measure: you time playbooks with different forks, strategies, batches, connection settings, and fact gathering, and you profile tasks with callback plugins.
 
-*Book:* Chapter 20. Performance (all sections) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 60 minutes
 
@@ -39,7 +38,7 @@ host_key_checking = false
 forks = 5
 ----
 
-IMPORTANT: A project `ansible.cfg` *replaces* `~/.ansible.cfg` completely (Book 6.1). That is why the inventory and SSH key settings are repeated.
+IMPORTANT: A project `ansible.cfg` *replaces* `~/.ansible.cfg` completely. That is why the inventory and SSH key settings are repeated.
 
 [source,shell]
 ----
@@ -368,8 +367,6 @@ time ANSIBLE_PIPELINING=true ansible-playbook many.yml
 real    0m22.580s     # pipelining off
 real    0m12.111s     # pipelining on
 ----
-
-NOTE: The book writes `ControlPersist = 600` as its own line. That is not an Ansible setting and is silently ignored. ControlPersist is an OpenSSH option, so it goes inside `ssh_args`. The default `ssh_args` is already `-C -o ControlMaster=auto -o ControlPersist=60s`. On the lab network (all local) the gain from a longer ControlPersist is small; over a WAN it is large.
 
 == Exercise 7: Host order and tags
 

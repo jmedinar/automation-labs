@@ -1,9 +1,8 @@
 = Lab 19: Roles
 :icons: font
 
-A role packages tasks, handlers, templates, files, and variables in a standard directory layout, so the same automation can be reused in many playbooks. In this lab you build the book's `motd` role, then a small `webserver` role with a handler, a template, a static file, and a dependency on a `common` role.
+A role packages tasks, handlers, templates, files, and variables in a standard directory layout, so the same automation can be reused in many playbooks. In this lab you build the `motd` role, then a small `webserver` role with a handler, a template, a static file, and a dependency on a `common` role.
 
-*Book:* Chapter 15. Roles (15.1 to 15.5) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 50 minutes
 
@@ -26,7 +25,7 @@ mkdir -p ~/lab19 && cd ~/lab19
 ansible managed -m ansible.builtin.ping
 ----
 
-Create a project `ansible.cfg`. It *replaces* `~/.ansible.cfg` entirely (book 6.1), so it repeats the connection settings and adds `roles_path`:
+Create a project `ansible.cfg`. It *replaces* `~/.ansible.cfg` entirely, so it repeats the connection settings and adds `roles_path`:
 
 .ansible.cfg
 [source,ini]
@@ -68,11 +67,11 @@ roles
         └── main.yml
 ----
 
-NOTE: Recent versions of `ansible-galaxy` no longer create the empty `files/` and `templates/` directories shown in the book. Create them when a role needs them: `mkdir -p roles/motd/templates`.
+NOTE: Recent versions of `ansible-galaxy` no longer create the empty `files/` and `templates/` directories. Create them when a role needs them: `mkdir -p roles/motd/templates`.
 
 == Exercise 2: The motd role
 
-Type the files of book section 15.2.
+Type the files.
 
 .roles/motd/defaults/main.yml
 [source,yaml]
@@ -114,7 +113,7 @@ Ask {{ motd_system_owner }} for access.
 {% endif %}
 ----
 
-NOTE: The book's template prints `{{ system_owner }}`, but the default is named `motd_system_owner`. That template fails with an undefined variable. Use `motd_system_owner` everywhere: prefixing every role variable with the role name avoids collisions with variables from other roles.
+NOTE: The template prints `{{ system_owner }}`, but the default is named `motd_system_owner`. That template fails with an undefined variable. Use `motd_system_owner` everywhere: prefixing every role variable with the role name avoids collisions with variables from other roles.
 
 The role writes `/tmp/motd`, so it is safe to run on the managed nodes:
 

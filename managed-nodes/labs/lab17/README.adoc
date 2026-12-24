@@ -3,7 +3,6 @@
 
 Passwords and tokens must not sit in plain YAML in a Git repository. Ansible Vault encrypts whole files or single values with a password you control, and decrypts them only while a playbook runs. In this lab you create, read, change, and use vaulted content, and create a real user on the nodes from a vaulted password.
 
-*Book:* Chapter 13. Secrets (13.1 to 13.3) and Chapter 16.13 (password_hash) +
 *Environment:* general (node1-node4, Fedora) +
 *Time:* about 40 minutes
 
@@ -196,7 +195,7 @@ db_password: !vault |
           ...
 ----
 
-The book recommends whole vaulted files over scattered strings. A common layout splits a group's variables into a readable `vars.yml` and an encrypted `vault.yml`. Every secret in `vault.yml` starts with `vault_`, so `grep` on the readable file still tells you where each value comes from.
+A common layout splits a group's variables into a readable `vars.yml` and an encrypted `vault.yml`. Every secret in `vault.yml` starts with `vault_`, so `grep` on the readable file still tells you where each value comes from.
 
 [source,shell]
 ----
